@@ -114,6 +114,9 @@ export default function EventManagementPage() {
       const data = await res.json();
       if (data.success) {
         setConfig(data.config.event);
+        if (overrideStatus === "ended") {
+          sessionStorage.setItem("admin_grace_end_at", String(Date.now() + 60000));
+        }
         setSaveSuccess(
           overrideStatus
             ? `Event transitioned to ${overrideStatus.toUpperCase()}`
@@ -133,7 +136,7 @@ export default function EventManagementPage() {
     let message = `Are you sure you want to ${label} the event? This affects all participating teams in real-time.`;
 
     if (status === "live") {
-      message = `Start NATIONAL LEVEL QUIZ 2k26 now? This will launch the synchronized ${mins > 0 ? `${mins}-minute ` : ""}countdown across all participant terminals simultaneously.`;
+      message = `Start ONE DAY INTRACODATHON 2k26 now? This will launch the synchronized ${mins > 0 ? `${mins}-minute ` : ""}countdown across all participant terminals simultaneously.`;
     } else if (status === "ended") {
       message = `Are you sure you want to END the event? Active participant terminals will be immediately stopped and redirected to the Ended page.`;
     }

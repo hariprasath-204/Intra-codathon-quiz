@@ -28,9 +28,8 @@ export default function AdminLoginPage() {
       const data = await res.json();
 
       if (data.success && data.admin) {
-        sessionStorage.setItem("debugging_admin_auth", "true");
-        sessionStorage.setItem("debugging_admin_user", JSON.stringify(data.admin));
-        localStorage.setItem("debugging_admin_user", JSON.stringify(data.admin));
+        sessionStorage.setItem("quiz_admin_auth", "true");
+        sessionStorage.setItem("quiz_admin_user", JSON.stringify(data.admin));
         router.push("/admin/dashboard");
       } else {
         setError(data.error || "Invalid administrator email or password.");

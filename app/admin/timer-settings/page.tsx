@@ -177,7 +177,7 @@ export default function TimerSettingsPage() {
         </p>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-6 pt-1">
-          {rounds.map((rnd) => {
+          {rounds.filter((rnd) => rnd.enabled).map((rnd) => {
             const mins = Math.floor((rnd.secondsPerQuestion || 60) / 60);
             const secs = (rnd.secondsPerQuestion || 60) % 60;
             const formattedTime =

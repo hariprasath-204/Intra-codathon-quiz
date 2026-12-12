@@ -41,7 +41,7 @@ export default function ActivityLogsPage() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `debugging_audit_logs_${Date.now()}.csv`;
+    a.download = `quiz_audit_logs_${Date.now()}.csv`;
     a.click();
   };
 

@@ -86,6 +86,7 @@ export function useFullscreenGate({
   const isAltPressedRef = useRef(false);
   const isMetaPressedRef = useRef(false);
   const lastPrtScrTimeRef = useRef<number>(0);
+  const isReleasedRef = useRef<boolean>(false);
 
   // Check browser API support on client mount
   useEffect(() => {
@@ -102,6 +103,7 @@ export function useFullscreenGate({
 
   // Request Fullscreen and Keyboard Lock (Must be invoked directly by user gesture click)
   const enterFullscreen = useCallback(async (): Promise<boolean> => {
+    isReleasedRef.current = false;
     setErrorMessage(null);
     setIsBlurred(false);
     if (typeof document === "undefined") return false;
@@ -182,6 +184,11 @@ export function useFullscreenGate({
   const releaseAll = useCallback(() => {
     if (typeof window === "undefined" || typeof document === "undefined") return;
 
+    // Mark released before exiting fullscreen so the resulting fullscreenchange/blur
+    // events are never counted as a participant tab-switch or fullscreen-exit violation.
+    isReleasedRef.current = true;
+    stageRef.current = 1;
+    setStage(1);
     isAltPressedRef.current = false;
     isMetaPressedRef.current = false;
 
@@ -217,13 +224,13 @@ export function useFullscreenGate({
 
       if (activeEl) {
         setIsFullscreen(true);
-        if (stageRef.current === 1) {
+        if (stageRef.current === 1 && !isReleasedRef.current) {
           setStage(2);
         }
       } else {
         setIsFullscreen(false);
-        // User exited fullscreen: increase flag value
-        if (stageRef.current === 2) {
+        // User exited fullscreen: increase flag value only if not programmatically released
+        if (stageRef.current === 2 && !isReleasedRef.current) {
           onViolationRef.current?.("fullscreen_exit");
         }
       }
@@ -245,7 +252,7 @@ export function useFullscreenGate({
         return;
       }
 
-      if (stageRef.current === 2) {
+      if (stageRef.current === 2 && !isReleasedRef.current) {
         setIsBlurred(true);
         setIsFullscreen(false);
         if (document.fullscreenElement) {
@@ -267,7 +274,7 @@ export function useFullscreenGate({
         return;
       }
 
-      if (document.hidden && stageRef.current === 2) {
+      if (document.hidden && stageRef.current === 2 && !isReleasedRef.current) {
         setIsBlurred(true);
         setIsFullscreen(false);
         if (document.fullscreenElement) {
@@ -343,11 +350,6 @@ export function useFullscreenGate({
         e.preventDefault();
         e.stopPropagation();
         e.stopImmediatePropagation();
-        try {
-          if (navigator.clipboard && navigator.clipboard.writeText) {
-            navigator.clipboard.writeText("");
-          }
-        } catch (_) {}
         return false;
       }
 
@@ -357,11 +359,6 @@ export function useFullscreenGate({
           e.preventDefault();
           e.stopPropagation();
           e.stopImmediatePropagation();
-          try {
-            if (navigator.clipboard && navigator.clipboard.writeText) {
-              navigator.clipboard.writeText("");
-            }
-          } catch (_) {}
           return false;
         }
       }

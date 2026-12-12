@@ -134,7 +134,7 @@ export async function POST(req: Request) {
     });
 
     // Set secure cookie
-    response.cookies.set("debugging_team_id", team.id, {
+    response.cookies.set("quiz_team_id", team.id, {
       httpOnly: false,
       secure: process.env.NODE_ENV === "production",
       sameSite: "lax",
@@ -142,7 +142,7 @@ export async function POST(req: Request) {
       maxAge: 4 * 60 * 60,
     });
 
-    response.cookies.set("debugging_session_token", session.token, {
+    response.cookies.set("quiz_session_token", session.token, {
       httpOnly: true,
       secure: process.env.NODE_ENV === "production",
       sameSite: "lax",

@@ -83,8 +83,8 @@ function cleanForFirestore<T>(data: T): any {
 // Default Master Configuration
 const defaultMasterConfig: MasterEventConfig = {
   event: {
-    name: "NATIONAL LEVEL QUIZ 2k26",
-    description: "National Level Collegiate Quiz Championship",
+    name: "ONE DAY INTRACODATHON 2k26",
+    description: "One Day IntraCodathon Coding Championship",
     date: "2026-12-10",
     registrationOpenAt: "2026-11-01T09:00:00",
     registrationCloseAt: "2026-12-09T18:00:00",
@@ -117,7 +117,7 @@ const defaultMasterConfig: MasterEventConfig = {
     provider: "Official Biometric Neural Embedding Service",
   },
   examination: {
-    title: "NATIONAL LEVEL QUIZ 2k26 Grand Finals",
+    title: "ONE DAY INTRACODATHON 2k26 Grand Finals",
     description: "Collegiate Quiz Competition Arena",
     durationMinutes: 0,
     allowCodeEditingAfterSubmit: false,
@@ -194,7 +194,7 @@ const defaultMasterConfig: MasterEventConfig = {
     leaderboard: true,
     participantNotifications: true,
     maintenanceMode: false,
-    maintenanceMessage: "The NATIONAL LEVEL QUIZ 2k26 Portal is undergoing scheduled server updates. Please stand by.",
+    maintenanceMessage: "The ONE DAY INTRACODATHON 2k26 Portal is undergoing scheduled server updates. Please stand by.",
   },
   announcements: [],
   security: {
@@ -205,7 +205,7 @@ const defaultMasterConfig: MasterEventConfig = {
     adminSessionTimeoutMinutes: 120,
   },
   general: {
-    eventName: "NATIONAL LEVEL QUIZ 2k26",
+    eventName: "ONE DAY INTRACODATHON 2k26",
     institutionName: "Ayya Nadar Janaki Ammal College (Autonomous)",
     departmentName: "Department of Computer Applications (MCA)",
     location: "Sivakasi - 626124, Tamil Nadu, India",
@@ -216,11 +216,11 @@ const defaultMasterConfig: MasterEventConfig = {
     timezone: "Asia/Kolkata (IST)",
 
     // Hero Section Defaults
-    heroBadge: "✦ NATIONAL LEVEL QUIZ ✦",
+    heroBadge: "✦ ONE DAY INTRACODATHON ✦",
     eventDateString: "DECEMBER 10, 2026",
     countdownTargetIso: "2026-12-10T09:30:00+05:30",
     heroDescription:
-      "Welcome to the official NATIONAL LEVEL QUIZ 2k26 examination arena. Registered teams compete under synchronized countdowns and strict integrity decrees.",
+      "Welcome to the official ONE DAY INTRACODATHON 2k26 examination arena. Registered teams compete under synchronized countdowns and strict integrity decrees.",
     countdownTitle: "✦ THE GREAT TOURNAMENT COMMENCES IN ✦",
 
     // Quick Stats Defaults
@@ -304,7 +304,7 @@ const defaultMasterConfig: MasterEventConfig = {
 
     // Arena Ready CTA
     ctaBadge: "ARENA READY",
-    ctaTitle: "Are You Ready for NATIONAL LEVEL DEBUGGING 2k26?",
+    ctaTitle: "Are You Ready for ONE DAY INTRACODATHON 2k26?",
     ctaSubtitle:
       "Ensure your 2-member squad is registered and ready to enter the live arena.",
 
@@ -572,7 +572,7 @@ export function getMasterConfig(): MasterEventConfig {
 let configCacheTimestamp = 0;
 const CONFIG_CACHE_TTL_MS = 2500;
 const teamCacheTimestamps = new Map<string, number>();
-const TEAM_CACHE_TTL_MS = 3000;
+const TEAM_CACHE_TTL_MS = 30000;
 let questionsCacheTimestamp = 0;
 const QUESTIONS_CACHE_TTL_MS = 15000; // 15s TTL for questions
 let roundsCacheTimestamp = 0;
@@ -593,13 +593,18 @@ export async function getMasterConfigAsync(): Promise<MasterEventConfig> {
     }
   }
 
-  // Normalize all legacy NL- prefixes to NATIONAL LEVEL
+  // Normalize all legacy NL- / NATIONAL LEVEL prefixes to ONE DAY INTRACODATHON
   const normalizeNl = (s?: string): string =>
-    s ? s.replace(/\bNL\s*-\s*/gi, "NATIONAL LEVEL ").replace(/\bNL\s+/gi, "NATIONAL LEVEL ") : "";
+    s
+      ? s
+          .replace(/\bNL\s*-\s*/gi, "ONE DAY INTRACODATHON ")
+          .replace(/\bNL\s+/gi, "ONE DAY INTRACODATHON ")
+          .replace(/\bNATIONAL\s+LEVEL\s+(?:DEBUGGING|CODATHON|CODATHAN|QUIZ)\b/gi, "ONE DAY INTRACODATHON")
+      : "";
 
   if (appStore.config.general) {
     if (appStore.config.general.eventName) {
-      appStore.config.general.eventName = normalizeNl(appStore.config.general.eventName) || "NATIONAL LEVEL QUIZ 2k26";
+      appStore.config.general.eventName = normalizeNl(appStore.config.general.eventName) || "ONE DAY INTRACODATHON 2k26";
     }
     if (appStore.config.general.heroDescription) {
       appStore.config.general.heroDescription = normalizeNl(appStore.config.general.heroDescription);
@@ -609,10 +614,10 @@ export async function getMasterConfigAsync(): Promise<MasterEventConfig> {
     }
   }
   if (appStore.config.event?.name) {
-    appStore.config.event.name = normalizeNl(appStore.config.event.name) || "NATIONAL LEVEL QUIZ 2k26";
+    appStore.config.event.name = normalizeNl(appStore.config.event.name) || "ONE DAY INTRACODATHON 2k26";
   }
   if (appStore.config.examination?.title) {
-    appStore.config.examination.title = normalizeNl(appStore.config.examination.title) || "NATIONAL LEVEL QUIZ 2k26 Grand Finals";
+    appStore.config.examination.title = normalizeNl(appStore.config.examination.title) || "ONE DAY INTRACODATHON 2k26 Grand Finals";
   }
 
   if (!Array.isArray(appStore.config.announcements)) {

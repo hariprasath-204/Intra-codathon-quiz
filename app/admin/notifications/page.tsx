@@ -306,7 +306,7 @@ export default function NotificationManagementPage() {
               applyPreset({
                 title: "⚠️ INTEGRITY NOTICE: External Paste Detected!",
                 message:
-                  "External clipboard pasting has been logged. Debugging rules require all code to be authored inside this IDE. Any plagiarized code will result in automatic score nullification.",
+                  "External clipboard pasting has been logged. Quiz rules require all work to be completed inside this portal. Any external copying will result in automatic score nullification.",
                 target: "copy_paste",
                 priority: "high",
               })
@@ -348,7 +348,7 @@ export default function NotificationManagementPage() {
               </span>
             </div>
             <div className="text-[11px] text-slate-300 line-clamp-2">
-              Time warning delivered to all active coding terminals.
+              Time warning delivered to all active quiz terminals.
             </div>
           </button>
 
@@ -356,9 +356,9 @@ export default function NotificationManagementPage() {
             type="button"
             onClick={() =>
               applyPreset({
-                title: "📢 Official Clarification: Standard I/O Specs",
+                title: "📢 Official Clarification: Quiz Navigation & Saving",
                 message:
-                  "Notice to all contestants: All problems accept standard input (stdin) and evaluate standard output (stdout). Do not print extraneous prompt messages like 'Enter array elements:'.",
+                  "Notice to all contestants: Select or enter your answer before the per-question timer expires. Your answer is automatically saved when the timer reaches 00:00.",
                 target: "all",
                 priority: "medium",
               })
@@ -367,7 +367,7 @@ export default function NotificationManagementPage() {
           >
             <div className="flex items-center justify-between font-bold text-cyan-300 text-xs mb-1">
               <span className="flex items-center gap-1.5">
-                <HelpCircle className="w-3.5 h-3.5 text-cyan-400" /> Standard I/O Clarification
+                <HelpCircle className="w-3.5 h-3.5 text-cyan-400" /> Quiz Navigation Clarification
               </span>
               <span className="text-[10px] uppercase font-mono px-1.5 py-0.5 rounded bg-cyan-500/20 text-cyan-300 border border-cyan-500/40">
                 Medium
@@ -384,7 +384,7 @@ export default function NotificationManagementPage() {
               applyPreset({
                 title: "🛡️ Terminal Check: Strict One-PC Rule Active",
                 message:
-                  "Strict one-computer policy is actively enforced. All team members must code from the primary registered computer. Any secondary login attempts are blocked and logged.",
+                  "Strict one-computer policy is actively enforced. All team members must participate from the primary registered computer. Any secondary login attempts are blocked and logged.",
                 target: "active",
                 priority: "critical",
               })
@@ -408,9 +408,9 @@ export default function NotificationManagementPage() {
             type="button"
             onClick={() =>
               applyPreset({
-                title: "⌨️ Guide: How Standard Input (STDIN) Works",
+                title: "⏱️ Guide: Question Timer & Auto-Advance",
                 message:
-                  "When you click 'RUN CODE', the question's sample input is automatically supplied to your program. Do not print interactive prompts like 'Enter number : '. Read directly using cin >> or Scanner(System.in) according to the problem input specification.",
+                  "Each question has an independent countdown timer. Click 'Save & Next' once you are confident, or let the timer automatically save your selected answer and advance to the next question.",
                 target: "active",
                 priority: "high",
               })
@@ -419,14 +419,14 @@ export default function NotificationManagementPage() {
           >
             <div className="flex items-center justify-between font-bold text-emerald-300 text-xs mb-1">
               <span className="flex items-center gap-1.5">
-                <Terminal className="w-3.5 h-3.5 text-emerald-400" /> STDIN Input Guide
+                <Terminal className="w-3.5 h-3.5 text-emerald-400" /> Quiz Timer Guide
               </span>
               <span className="text-[10px] uppercase font-mono px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
                 High
               </span>
             </div>
             <div className="text-[11px] text-emerald-200/80 line-clamp-2">
-              Explains how contestants provide custom inputs in the STDIN tab.
+              Explains how question timers and auto-save work during the quiz.
             </div>
           </button>
         </div>

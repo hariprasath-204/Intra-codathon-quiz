@@ -1,6 +1,6 @@
 # nl-quiz
 
-# NATIONAL LEVEL QUIZ 2k26 — Official Competition Platform
+# ONE DAY INTRACODATHON 2k26 — Official Competition Platform
 
 > **Ayya Nadar Janaki Ammal College (Autonomous)**  
 > Department of Computer Applications (MCA)  
@@ -9,7 +9,7 @@
 ---
 
 ## Overview
-**NL-QUIZ 2k26** is a national-level collegiate competition platform built with Next.js (App Router), TypeScript, Tailwind CSS, Firebase Firestore, and Cloudinary.
+**ONE DAY INTRACODATHON 2k26** is a One Day IntraCodathon collegiate competition platform built with Next.js (App Router), TypeScript, Tailwind CSS, Firebase Firestore, and Cloudinary.
 
 ### 4 Competition Rounds
 1. **Classic MCQ**: Question with 4 options, one correct answer.

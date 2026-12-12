@@ -71,7 +71,7 @@ export default function GlobalLoading() {
           </div>
 
           <h2 className="font-cinzel text-xl sm:text-2xl font-bold text-[#ffd700] tracking-wider drop-shadow-[0_0_15px_rgba(255,215,0,0.4)]">
-            Summoning NATIONAL LEVEL DEBUGGING 2k26
+            Summoning ONE DAY INTRACODATHON 2k26
           </h2>
 
           <p className="text-xs sm:text-sm text-slate-300 font-sans tracking-wide">

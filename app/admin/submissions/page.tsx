@@ -203,13 +203,22 @@ export default function AdminAnswerSubmissionsPage() {
 
   const selectedResult = selectedTeamItem?.result;
 
-  // Question answers for the selected team
+  const activeRounds = useMemo(
+    () => allRounds.filter((r) => r.enabled),
+    [allRounds]
+  );
+
+  // Question answers for the selected team (filtered to active rounds only)
   const submittedAnswers: CandidateAnswerItem[] = useMemo(() => {
     if (!selectedResult || !Array.isArray(selectedResult.submittedAnswers)) {
       return [];
     }
-    return selectedResult.submittedAnswers;
-  }, [selectedResult]);
+    if (activeRounds.length === 0) return selectedResult.submittedAnswers;
+    const activeIds = new Set(activeRounds.map((r) => r.id));
+    return selectedResult.submittedAnswers.filter(
+      (a) => !a.roundId || activeIds.has(a.roundId)
+    );
+  }, [selectedResult, activeRounds]);
 
   // Filtered answers based on round selector
   const filteredAnswers = useMemo(() => {
@@ -562,24 +571,26 @@ export default function AdminAnswerSubmissionsPage() {
             )}
           </div>
 
-          {/* Per-Round Score Summary Badges */}
+          {/* Per-Round Score Summary Badges (Active Rounds Only) */}
           {selectedResult && (
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-              {[
-                { id: "round-1", name: "Round 1: MCQ", color: "border-blue-500/40 bg-blue-950/20 text-blue-300" },
-                { id: "round-2", name: "Round 2: Letter Hunt", color: "border-purple-500/40 bg-purple-950/20 text-purple-300" },
-                { id: "round-3", name: "Round 3: Picture Link", color: "border-cyan-500/40 bg-cyan-950/20 text-cyan-300" },
-                { id: "round-4", name: "Round 4: Match Order", color: "border-amber-500/40 bg-amber-950/20 text-amber-300" },
-              ].map((rd) => {
+              {activeRounds.map((rd) => {
+                const colorMap: Record<string, string> = {
+                  mcq: "border-blue-500/40 bg-blue-950/20 text-blue-300",
+                  "letter-hunt": "border-purple-500/40 bg-purple-950/20 text-purple-300",
+                  "picture-link": "border-cyan-500/40 bg-cyan-950/20 text-cyan-300",
+                  "match-order": "border-amber-500/40 bg-amber-950/20 text-amber-300",
+                };
+                const color = colorMap[rd.type] || "border-amber-500/40 bg-amber-950/20 text-amber-300";
                 const score = selectedResult.perRoundScores?.[rd.id] ?? 0;
                 return (
                   <div
                     key={rd.id}
-                    className={`p-3 rounded-xl border ${rd.color} flex items-center justify-between`}
+                    className={`p-3 rounded-xl border ${color} flex items-center justify-between`}
                   >
                     <div>
                       <div className="text-[10px] font-cinzel uppercase tracking-wider text-slate-400">
-                        {rd.name}
+                        {rd.title}
                       </div>
                       <div className="text-base font-cinzel font-bold text-white mt-0.5">
                         {score} <span className="text-xs text-slate-400">marks</span>
@@ -609,26 +620,21 @@ export default function AdminAnswerSubmissionsPage() {
             All Rounds ({submittedAnswers.length})
           </button>
 
-          {[
-            { id: "round-1", label: "Round 1: MCQ" },
-            { id: "round-2", label: "Round 2: Letter Hunt" },
-            { id: "round-3", label: "Round 3: Picture Link" },
-            { id: "round-4", label: "Round 4: Match Order" },
-          ].map((rTab) => {
-            const count = submittedAnswers.filter((a) => a.roundId === rTab.id).length;
-            const isTabActive = selectedRoundFilter === rTab.id;
+          {activeRounds.map((rd) => {
+            const count = submittedAnswers.filter((a) => a.roundId === rd.id).length;
+            const isTabActive = selectedRoundFilter === rd.id;
             return (
               <button
-                key={rTab.id}
+                key={rd.id}
                 type="button"
-                onClick={() => setSelectedRoundFilter(rTab.id)}
+                onClick={() => setSelectedRoundFilter(rd.id)}
                 className={`px-3.5 py-2 rounded-xl text-xs font-cinzel font-bold uppercase tracking-wider transition-all cursor-pointer ${
                   isTabActive
                     ? "bg-[#ffd700] text-black shadow-lg shadow-[#ffd700]/20"
                     : "bg-[#131722] border border-[#c5a059]/30 text-slate-300 hover:border-[#ffd700]"
                 }`}
               >
-                {rTab.label} ({count})
+                {rd.title} ({count})
               </button>
             );
           })}

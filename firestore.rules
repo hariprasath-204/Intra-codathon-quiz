@@ -1,0 +1,75 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Master event configuration & announcements
+    match /config/{docId} {
+      allow read, write: if true;
+    }
+
+    // Contest rules & protocols
+    match /rules/{docId} {
+      allow read, write: if true;
+    }
+
+    // Registered teams & participant profiles
+    match /teams/{teamId} {
+      allow read, write: if true;
+    }
+
+    // Active single-PC device session locks
+    match /sessions/{teamId} {
+      allow read, write: if true;
+    }
+
+    // Quiz rounds & question bank
+    match /quiz_data/{docId} {
+      allow read, write: if true;
+    }
+
+    // Candidate quiz submissions & leaderboard results
+    match /quiz_results/{resultId} {
+      allow read, write: if true;
+    }
+
+    // Legacy / shared question & round collections
+    match /questions/{questionId} {
+      allow read, write: if true;
+    }
+
+    match /rounds/{roundId} {
+      allow read, write: if true;
+    }
+
+    // Submissions, testcase runs & drafts
+    match /submissions/{submissionId} {
+      allow read, write: if true;
+    }
+
+    match /testcase_runs/{runId} {
+      allow read, write: if true;
+    }
+
+    match /drafts/{draftId} {
+      allow read, write: if true;
+    }
+
+    // Admin audit & proctoring logs
+    match /auditLogs/{logId} {
+      allow read, write: if true;
+    }
+
+    match /copyPasteLogs/{logId} {
+      allow read, write: if true;
+    }
+
+    match /tabSwitchLogs/{logId} {
+      allow read, write: if true;
+    }
+
+    // Deny access to any other unknown collections
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

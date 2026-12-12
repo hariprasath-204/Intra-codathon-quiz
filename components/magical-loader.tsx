@@ -9,7 +9,7 @@ interface MagicalLoaderProps {
 
 export function MagicalLoader({
   message = "Invoking Ancient Magic...",
-  subtext = "Preparing the NATIONAL LEVEL DEBUGGING 2k26 arena. Please wait while the runes align.",
+  subtext = "Preparing the ONE DAY INTRACODATHON 2k26 arena. Please wait while the runes align.",
 }: MagicalLoaderProps) {
   return (
     <div className="min-h-[60vh] flex flex-col items-center justify-center p-6 text-center select-none">
@@ -28,7 +28,7 @@ export function MagicalLoader({
         <div className="relative w-24 h-24 rounded-full overflow-hidden border border-[#ffe89e] shadow-[0_0_25px_rgba(231,202,122,0.45)]">
           <Image
             src="/hp-assets/battle-of-hogwarts-crest.jpg"
-            alt="NATIONAL LEVEL DEBUGGING 2k26 Emblem"
+            alt="ONE DAY INTRACODATHON 2k26 Emblem"
             fill
             sizes="96px"
             className="object-cover"
@@ -39,7 +39,7 @@ export function MagicalLoader({
 
       {/* Typography */}
       <div className="mt-8 space-y-2 max-w-md">
-        <div className="ww-category-badge">ANJAC CA • NATIONAL LEVEL DEBUGGING 2k26</div>
+        <div className="ww-category-badge">ANJAC CA • ONE DAY INTRACODATHON 2k26</div>
         <h3 className="text-xl md:text-2xl font-cinzel font-bold text-[#e7ca7a] tracking-wider drop-shadow-[0_2px_10px_rgba(0,0,0,0.8)]">
           {message}
         </h3>

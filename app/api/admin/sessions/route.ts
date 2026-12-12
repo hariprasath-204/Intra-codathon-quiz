@@ -1,9 +1,12 @@
 import { NextResponse } from "next/server";
-import { getAllActiveSessions, terminateSession } from "@/lib/session-lock";
+import { getAllActiveSessionsAsync, terminateSession } from "@/lib/session-lock";
+
+export const dynamic = "force-dynamic";
+export const revalidate = 0;
 
 export async function GET() {
   try {
-    const activeSessions = getAllActiveSessions();
+    const activeSessions = await getAllActiveSessionsAsync();
     return NextResponse.json({
       success: true,
       sessions: activeSessions,

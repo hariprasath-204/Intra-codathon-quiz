@@ -854,7 +854,7 @@ public class Main {
       },
       {
         id: "q6-h4",
-        input: "NATIONAL LEVEL CODATHON",
+        input: "ONE DAY INTRACODATHON",
         expectedOutput: "8",
         isHidden: true,
         weight: 25,

@@ -39,7 +39,7 @@ export function formatTimeRemaining(ms: number): {
 
 export function generateTrackingId(teamId: string, participantId: string, sessionId: string): string {
   const shortSession = sessionId.slice(0, 6);
-  return `NATIONAL LEVEL DEBUGGING 2k26 | ${teamId} | ${participantId} | #${shortSession}`;
+  return `ONE DAY INTRACODATHON 2k26 | ${teamId} | ${participantId} | #${shortSession}`;
 }
 
 export function normalizeCodeNewlines(code: string | undefined | null): string {

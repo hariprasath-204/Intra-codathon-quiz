@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getTeam, recordCopyPasteLog, recordTabSwitchLog } from "@/lib/db-store";
+import { getTeamAsync, recordCopyPasteLog, recordTabSwitchLog } from "@/lib/db-store";
 
 export async function POST(req: Request) {
   try {
@@ -10,7 +10,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ success: false, error: "Team ID is required." }, { status: 400 });
     }
 
-    const team = getTeam(teamId);
+    const team = await getTeamAsync(teamId);
     const teamName = team ? team.teamName : "Unknown Squad";
     const collegeName = team ? team.collegeName : undefined;
 

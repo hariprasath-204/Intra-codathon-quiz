@@ -19,11 +19,19 @@ import {
   clearResults,
   fetchResultsFromDB,
   subscribeRealtimeResults,
+  loadQuizData,
+  fetchQuizDataFromDB,
 } from "@/lib/quiz-store";
-import { QuizResult } from "@/lib/quiz-types";
+import { QuizResult, QuizRound, QuizQuestion } from "@/lib/quiz-types";
 
 export default function AdminLeaderboardPage() {
   const [results, setResults] = useState<QuizResult[]>([]);
+  const [activeRounds, setActiveRounds] = useState<QuizRound[]>(() =>
+    loadQuizData().rounds.filter((r) => r.enabled)
+  );
+  const [questions, setQuestions] = useState<QuizQuestion[]>(() =>
+    loadQuizData().questions
+  );
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState<string>("");
@@ -44,8 +52,17 @@ export default function AdminLeaderboardPage() {
         setResults(cached);
       }
 
-      // 2. Live fetch from Firebase Firestore for all candidate submissions
-      const live = await fetchResultsFromDB();
+      // 2. Live fetch rounds & results from Firebase Firestore
+      const [live, dbQuiz] = await Promise.all([
+        fetchResultsFromDB(),
+        fetchQuizDataFromDB().catch(() => null),
+      ]);
+      if (dbQuiz?.rounds?.length) {
+        setActiveRounds(dbQuiz.rounds.filter((r) => r.enabled));
+      }
+      if (dbQuiz?.questions?.length) {
+        setQuestions(dbQuiz.questions);
+      }
       setResults(live);
       if (isManual) {
         showToast("success", `Leaderboard updated: ${live.length} candidates loaded.`);
@@ -72,6 +89,17 @@ export default function AdminLeaderboardPage() {
     };
   }, []);
 
+  const maxPossibleScore = activeRounds.reduce((sum, rd) => {
+    const qCount = questions.filter((q) => q.roundId === rd.id).length;
+    return sum + qCount * (rd.marksPerQuestion || 1);
+  }, 0);
+
+  const computeFinalPoint10 = (score: number): string => {
+    if (maxPossibleScore <= 0) return "0.00";
+    const scaled = Math.min(10, (score / maxPossibleScore) * 10);
+    return scaled.toFixed(2);
+  };
+
   const handleDownloadCSV = () => {
     if (results.length === 0) {
       showToast("error", "No candidate results to download.");
@@ -83,11 +111,9 @@ export default function AdminLeaderboardPage() {
       "User / Team ID",
       "Team Name",
       "College",
-      "Round 1",
-      "Round 2",
-      "Round 3",
-      "Round 4",
+      ...activeRounds.map((rd) => `Round ${rd.roundNumber}`),
       "Total Score",
+      "Final Point (/10)",
       "Starting Time",
       "Finishing Time",
       "Time Taken",
@@ -95,10 +121,11 @@ export default function AdminLeaderboardPage() {
     ];
 
     const rows = results.map((r, idx) => {
-      const r1 = r.perRoundScores?.["round-1"] ?? 0;
-      const r2 = r.perRoundScores?.["round-2"] ?? 0;
-      const r3 = r.perRoundScores?.["round-3"] ?? 0;
-      const r4 = r.perRoundScores?.["round-4"] ?? 0;
+      const roundScores = activeRounds.map((rd) => r.perRoundScores?.[rd.id] ?? 0);
+      const activeTotal = r.perRoundScores
+        ? Math.round(roundScores.reduce((sum, sc) => sum + sc, 0) * 100) / 100
+        : r.totalScore;
+      const finalPoint10 = computeFinalPoint10(activeTotal);
       const startStr = r.startedAt ? new Date(r.startedAt).toLocaleString() : "-";
       const finishStr = new Date(r.submittedAt).toLocaleString();
 
@@ -124,11 +151,9 @@ export default function AdminLeaderboardPage() {
         `"${r.userId}"`,
         `"${r.team}"`,
         `"${r.college || ""}"`,
-        r1,
-        r2,
-        r3,
-        r4,
-        r.totalScore,
+        ...roundScores,
+        activeTotal,
+        finalPoint10,
         `"${startStr}"`,
         `"${finishStr}"`,
         `"${timeTaken}"`,
@@ -141,7 +166,7 @@ export default function AdminLeaderboardPage() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `quiz_leaderboard_${Date.now()}.csv`;
+    a.download = `intracodathon_2k26_leaderboard_${Date.now()}.csv`;
     a.click();
     URL.revokeObjectURL(url);
     showToast("success", "Leaderboard CSV exported successfully.");
@@ -263,21 +288,23 @@ export default function AdminLeaderboardPage() {
               <tr>
                 <th className="py-3 px-4">Rank</th>
                 <th className="py-3 px-4">Team</th>
-                <th className="py-3 px-4 text-center">Round 1</th>
-                <th className="py-3 px-4 text-center">Round 2</th>
-                <th className="py-3 px-4 text-center">Round 3</th>
-                <th className="py-3 px-4 text-center">Round 4</th>
+                {activeRounds.map((rd) => (
+                  <th key={rd.id} className="py-3 px-4 text-center">
+                    Round {rd.roundNumber}
+                  </th>
+                ))}
                 <th className="py-3 px-4 text-right">Total Score</th>
+                <th className="py-3 px-4 text-center">Final Point (/10)</th>
                 <th className="py-3 px-4 text-center">Time Taken</th>
                 <th className="py-3 px-4 text-center">Tab Switches</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800 text-slate-300">
               {filteredResults.map((res, idx) => {
-                const r1 = res.perRoundScores?.["round-1"] ?? 0;
-                const r2 = res.perRoundScores?.["round-2"] ?? 0;
-                const r3 = res.perRoundScores?.["round-3"] ?? 0;
-                const r4 = res.perRoundScores?.["round-4"] ?? 0;
+                const roundScores = activeRounds.map((rd) => res.perRoundScores?.[rd.id] ?? 0);
+                const activeTotal = res.perRoundScores
+                  ? Math.round(roundScores.reduce((sum, sc) => sum + sc, 0) * 100) / 100
+                  : res.totalScore;
                 const tabSwitches = res.tabSwitchCount ?? 0;
 
                 let timeTaken = res.timeTakenFormatted;
@@ -317,12 +344,18 @@ export default function AdminLeaderboardPage() {
                         ID: {res.userId}
                       </div>
                     </td>
-                    <td className="py-3 px-4 text-center font-mono">{r1}</td>
-                    <td className="py-3 px-4 text-center font-mono">{r2}</td>
-                    <td className="py-3 px-4 text-center font-mono">{r3}</td>
-                    <td className="py-3 px-4 text-center font-mono">{r4}</td>
+                    {roundScores.map((sc, sIdx) => (
+                      <td key={activeRounds[sIdx]?.id || sIdx} className="py-3 px-4 text-center font-mono">
+                        {sc}
+                      </td>
+                    ))}
                     <td className="py-3 px-4 text-right font-mono font-bold text-[#ffd700] text-sm">
-                      {res.totalScore}
+                      {activeTotal}
+                    </td>
+                    <td className="py-3 px-4 text-center font-mono">
+                      <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 font-bold text-xs">
+                        {computeFinalPoint10(activeTotal)} / 10
+                      </span>
                     </td>
                     <td className="py-3 px-4 text-center font-mono">
                       <div className="font-bold text-[#ffd700] text-xs flex items-center justify-center gap-1">

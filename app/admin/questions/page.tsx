@@ -87,6 +87,7 @@ export default function QuestionsSettingPage() {
 
   const [formError, setFormError] = useState<string | null>(null);
   const [toastMessage, setToastMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
+  const [showImportModal, setShowImportModal] = useState<boolean>(false);
 
   const importFileRef = useRef<HTMLInputElement>(null);
 
@@ -317,24 +318,101 @@ export default function QuestionsSettingPage() {
     showToast("success", "Question deleted.");
   };
 
-  // Data Bank Export / Import
+  // Data Bank Export / Import (Active Rounds Only)
   const handleExportJSON = () => {
+    const enabledRounds = rounds.filter((r) => r.enabled);
+    const targetRounds =
+      selectedRoundFilter === "all"
+        ? enabledRounds
+        : enabledRounds.filter((r) => r.id === selectedRoundFilter);
+    const targetIds = new Set(targetRounds.map((r) => r.id));
+    const activeQuestions = questions.filter((q) => targetIds.has(q.roundId));
+
     const exportData = {
       eventName: quizConfig.eventName,
       concept: quizConfig.concept,
       exportedAt: new Date().toISOString(),
-      rounds,
-      questions,
+      rounds: targetRounds,
+      questions: activeQuestions,
     };
     const jsonStr = JSON.stringify(exportData, null, 2);
     const blob = new Blob([jsonStr], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `quiz_question_bank_${Date.now()}.json`;
+    a.download = `quiz_active_questions_${Date.now()}.json`;
     a.click();
     URL.revokeObjectURL(url);
-    showToast("success", "Question bank exported as JSON.");
+    showToast("success", `Exported ${activeQuestions.length} active round question(s) as JSON.`);
+  };
+
+  const handleDownloadTemplate = () => {
+    const enabledRounds = rounds.filter((r) => r.enabled);
+    const targetRounds =
+      selectedRoundFilter === "all"
+        ? enabledRounds
+        : enabledRounds.filter((r) => r.id === selectedRoundFilter);
+    const sampleByType: Record<string, any> = {
+      mcq: {
+        id: "sample-mcq-1",
+        roundId: "round-1",
+        type: "mcq",
+        question: "Sample MCQ: What does HTML stand for?",
+        options: [
+          "Hyper Text Markup Language",
+          "High Tech Modern Language",
+          "Hyperlink Text Mode",
+          "Home Tool Markup Language",
+        ],
+        correctOption: 0,
+      },
+      "letter-hunt": {
+        id: "sample-lh-1",
+        roundId: "round-2",
+        type: "letter-hunt",
+        question: "Sample Letter Hunt: Popular library for building React UIs?",
+        answer: "REACT",
+        extraLetters: "XYZPQ",
+      },
+      "picture-link": {
+        id: "sample-pl-1",
+        roundId: "round-3",
+        type: "picture-link",
+        question: "Sample Picture Link: Identify the technology connecting these clues:",
+        images: ["https://example.com/clue1.jpg", "https://example.com/clue2.jpg"],
+        answer: "CLOUD",
+        alternateAnswers: ["CLOUD COMPUTING"],
+      },
+      "match-order": {
+        id: "sample-match-1",
+        roundId: "round-4",
+        type: "match-order",
+        question: "Sample Match the Order: Pair each language with its creator:",
+        pairs: [
+          { id: "p1", question: "Python", answer: "Guido van Rossum" },
+          { id: "p2", question: "Java", answer: "James Gosling" },
+        ],
+      },
+    };
+
+    const templateQuestions = targetRounds.map((rd) => {
+      const base = sampleByType[rd.type] || sampleByType.mcq;
+      return { ...base, roundId: rd.id };
+    });
+
+    const templateData = {
+      questions: templateQuestions,
+    };
+
+    const jsonStr = JSON.stringify(templateData, null, 2);
+    const blob = new Blob([jsonStr], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "quiz_questions_template.json";
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast("success", "Question import template downloaded.");
   };
 
   const handleImportJSON = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -349,10 +427,23 @@ export default function QuestionsSettingPage() {
         if (!parsed.questions || !Array.isArray(parsed.questions)) {
           throw new Error("Invalid format: questions array is required.");
         }
-        const newQuestions = parsed.questions;
-        setQuestions(newQuestions);
-        await saveQuizData({ questions: newQuestions });
-        showToast("success", `Successfully imported ${newQuestions.length} questions.`);
+        const enabledIds = new Set(rounds.filter((r) => r.enabled).map((r) => r.id));
+        const activeImported = parsed.questions.filter((q: any) => enabledIds.has(q.roundId));
+        if (activeImported.length === 0) {
+          throw new Error("No questions matched currently active rounds.");
+        }
+        const preservedInactive = questions.filter((q) => !enabledIds.has(q.roundId));
+        const mergedQuestions = [...preservedInactive, ...activeImported];
+        setQuestions(mergedQuestions);
+        await saveQuizData({ questions: mergedQuestions });
+        setShowImportModal(false);
+        const skipped = parsed.questions.length - activeImported.length;
+        showToast(
+          "success",
+          skipped > 0
+            ? `Imported ${activeImported.length} active-round questions (${skipped} inactive-round skipped).`
+            : `Successfully imported ${activeImported.length} active-round questions.`
+        );
       } catch (err: any) {
         showToast("error", `Import failed: ${err.message}`);
       }
@@ -369,10 +460,20 @@ export default function QuestionsSettingPage() {
     showToast("success", "Question bank reset to verified sample data.");
   };
 
+  const activeRounds = useMemo(() => rounds.filter((r) => r.enabled), [rounds]);
+
+  const activeRoundQuestionsCount = useMemo(() => {
+    const activeIds = new Set(activeRounds.map((r) => r.id));
+    return questions.filter((q) => activeIds.has(q.roundId)).length;
+  }, [questions, activeRounds]);
+
   const filteredQuestions = useMemo(() => {
-    if (selectedRoundFilter === "all") return questions;
-    return questions.filter((q) => q.roundId === selectedRoundFilter);
-  }, [questions, selectedRoundFilter]);
+    const activeIds = new Set(activeRounds.map((r) => r.id));
+    if (selectedRoundFilter === "all") {
+      return questions.filter((q) => activeIds.has(q.roundId));
+    }
+    return questions.filter((q) => q.roundId === selectedRoundFilter && activeIds.has(q.roundId));
+  }, [questions, selectedRoundFilter, activeRounds]);
 
   if (isLoading) {
     return (
@@ -426,7 +527,7 @@ export default function QuestionsSettingPage() {
           <button
             onClick={handleExportJSON}
             className="py-2 px-3 rounded-xl border border-[#c5a059]/40 bg-[#131722] text-[#ffd700] hover:border-[#ffd700] text-xs font-cinzel font-semibold flex items-center gap-1.5 cursor-pointer"
-            title="Export Question Bank JSON"
+            title="Export Active Round Questions JSON"
           >
             <Download className="w-3.5 h-3.5" />
             <span>Export</span>
@@ -440,9 +541,9 @@ export default function QuestionsSettingPage() {
             className="hidden"
           />
           <button
-            onClick={() => importFileRef.current?.click()}
+            onClick={() => setShowImportModal(true)}
             className="py-2 px-3 rounded-xl border border-emerald-500/40 bg-[#131722] text-emerald-300 hover:border-emerald-500 text-xs font-cinzel font-semibold flex items-center gap-1.5 cursor-pointer"
-            title="Import Question Bank JSON"
+            title="Import Question Bank or Download Template"
           >
             <Upload className="w-3.5 h-3.5" />
             <span>Import</span>
@@ -477,9 +578,9 @@ export default function QuestionsSettingPage() {
               : "bg-[#0c0e15] border border-[#c5a059]/30 text-slate-300 hover:text-white"
           }`}
         >
-          All Rounds ({questions.length})
+          All Rounds ({activeRoundQuestionsCount})
         </button>
-        {rounds.map((r) => {
+        {activeRounds.map((r) => {
           const count = questions.filter((q) => q.roundId === r.id).length;
           return (
             <button
@@ -647,7 +748,7 @@ export default function QuestionsSettingPage() {
                 </div>
 
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                  {rounds.map((r, idx) => {
+                  {activeRounds.map((r, idx) => {
                     const isSelected = formRoundId === r.id;
                     const typeIcons: Record<string, any> = {
                       mcq: FileQuestion,
@@ -1177,6 +1278,53 @@ export default function QuestionsSettingPage() {
                 className="py-2 px-5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-cinzel font-bold text-xs uppercase cursor-pointer"
               >
                 Delete
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* IMPORT & TEMPLATE MODAL */}
+      {showImportModal && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="max-w-md w-full bg-[#0c0e15] border border-emerald-500/40 rounded-2xl p-6 space-y-4 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+              <div className="flex items-center gap-2">
+                <Upload className="w-5 h-5 text-emerald-400" />
+                <h3 className="font-cinzel text-base font-bold text-[#ffd700]">
+                  Import Question Bank
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowImportModal(false)}
+                className="text-slate-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <p className="text-xs text-slate-300 leading-relaxed">
+              Download the JSON template pre-filled with your currently active rounds, fill in your questions, and upload the JSON file below.
+            </p>
+
+            <div className="flex flex-col gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={handleDownloadTemplate}
+                className="w-full py-2.5 px-4 rounded-xl border border-[#c5a059]/50 bg-[#131722] text-[#ffd700] hover:border-[#ffd700] text-xs font-cinzel font-bold uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <Download className="w-4 h-4" />
+                <span>Download Template (.JSON)</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => importFileRef.current?.click()}
+                className="w-full py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-cinzel font-bold uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <Upload className="w-4 h-4" />
+                <span>Select JSON File to Import</span>
               </button>
             </div>
           </div>

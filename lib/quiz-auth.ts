@@ -11,10 +11,8 @@ export function getCurrentUser(): QuizUser | null {
 
   try {
     // 1. Check if user is logged in as an Administrator
-    const adminAuth = sessionStorage.getItem("debugging_admin_auth");
-    const adminUserStr =
-      sessionStorage.getItem("debugging_admin_user") ||
-      localStorage.getItem("debugging_admin_user");
+    const adminAuth = sessionStorage.getItem("quiz_admin_auth");
+    const adminUserStr = sessionStorage.getItem("quiz_admin_user");
 
     if (adminAuth === "true" && adminUserStr) {
       const parsed = JSON.parse(adminUserStr);
@@ -29,28 +27,22 @@ export function getCurrentUser(): QuizUser | null {
     }
 
     // 2. Check if user is logged in as a Contest Team/Candidate
-    let teamId =
-      sessionStorage.getItem("debugging_team_id") ||
-      localStorage.getItem("debugging_team_id");
+    let teamId = sessionStorage.getItem("quiz_team_id");
 
     if (!teamId && typeof document !== "undefined") {
-      const match = document.cookie.match(/(?:^|;\s*)debugging_team_id=([^;]*)/);
+      const match = document.cookie.match(/(?:^|;\s*)quiz_team_id=([^;]*)/);
       if (match) {
         teamId = decodeURIComponent(match[1]);
       }
     }
 
-    const sessionToken =
-      sessionStorage.getItem("debugging_session_token") ||
-      localStorage.getItem("debugging_session_token");
+    const sessionToken = sessionStorage.getItem("quiz_session_token");
 
     if (teamId) {
       let teamName = teamId;
       let college = "";
 
-      const teamDataStr =
-        sessionStorage.getItem("debugging_team_data") ||
-        localStorage.getItem("debugging_team_data");
+      const teamDataStr = sessionStorage.getItem("quiz_team_data");
 
       if (teamDataStr) {
         try {
@@ -73,9 +65,7 @@ export function getCurrentUser(): QuizUser | null {
     }
 
     // 3. Fallback to generic quiz user if stored
-    const genericUserStr =
-      sessionStorage.getItem("quiz_user") ||
-      localStorage.getItem("quiz_user");
+    const genericUserStr = sessionStorage.getItem("quiz_user");
 
     if (genericUserStr) {
       const parsed = JSON.parse(genericUserStr);

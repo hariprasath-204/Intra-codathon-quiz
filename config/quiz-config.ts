@@ -1,10 +1,10 @@
-// Unified Event Configuration for National Level Hackathon Quiz
+// Unified Event Configuration for One Day IntraCodathon
 // All event-specific values are configured here.
 // To change event details, modify only eventName and concept in this file.
 
 export const quizConfig = {
-  eventName: "NATIONAL LEVEL QUIZ 2k26",
-  concept: "National Collegiate Hackathon Quiz Championship",
+  eventName: "ONE DAY INTRACODATHON 2k26",
+  concept: "One Day IntraCodathon Coding Championship",
   storageKey: "quiz_event_data_2k26",
   institution: "Ayya Nadar Janaki Ammal College (Autonomous)",
   department: "Department of Computer Applications (UG and PG)",

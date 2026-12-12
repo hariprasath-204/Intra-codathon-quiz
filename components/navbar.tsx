@@ -86,8 +86,9 @@ export function Navbar() {
               {general?.eventName && (
                 <span>
                   {(general.eventName || quizConfig.eventName)
-                    .replace(/\bNL\s*-\s*/gi, "NATIONAL LEVEL ")
-                    .replace(/\bNL\s+/gi, "NATIONAL LEVEL ")
+                    .replace(/\bNL\s*-\s*/gi, "ONE DAY INTRACODATHON ")
+                    .replace(/\bNL\s+/gi, "ONE DAY INTRACODATHON ")
+                    .replace(/\bNATIONAL\s+LEVEL\s+(?:DEBUGGING|CODATHON|CODATHAN|QUIZ)\b/gi, "ONE DAY INTRACODATHON")
                     .toUpperCase()}
                   {general?.statTeamSize ? ` • ${general.statTeamSize}-MEMBER TEAMS` : ""}
                   {general?.statDuration ? ` • ${general.statDuration} MINUTES` : ""} ✦
@@ -102,8 +103,9 @@ export function Navbar() {
               {general?.eventName && (
                 <span>
                   {(general.eventName || quizConfig.eventName)
-                    .replace(/\bNL\s*-\s*/gi, "NATIONAL LEVEL ")
-                    .replace(/\bNL\s+/gi, "NATIONAL LEVEL ")
+                    .replace(/\bNL\s*-\s*/gi, "ONE DAY INTRACODATHON ")
+                    .replace(/\bNL\s+/gi, "ONE DAY INTRACODATHON ")
+                    .replace(/\bNATIONAL\s+LEVEL\s+(?:DEBUGGING|CODATHON|CODATHAN|QUIZ)\b/gi, "ONE DAY INTRACODATHON")
                     .toUpperCase()}
                   {general?.statTeamSize ? ` • ${general.statTeamSize}-MEMBER TEAMS` : ""}
                   {general?.statDuration ? ` • ${general.statDuration} MINUTES` : ""} ✦
@@ -133,7 +135,7 @@ export function Navbar() {
             <div className="relative h-14 w-44 sm:w-52">
               <Image
                 src="/hp-assets/debugging-gold-logo.png"
-                alt="NATIONAL LEVEL DEBUGGING 2k26"
+                alt="ONE DAY INTRACODATHON 2k26"
                 fill
                 priority
                 sizes="220px"

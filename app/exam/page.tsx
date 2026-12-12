@@ -10,6 +10,7 @@ import {
   fetchQuizDataFromDB,
   addResult,
   hasUserSubmitted,
+  checkUserSubmittedAsync,
 } from "@/lib/quiz-store";
 import {
   QuizRound,
@@ -44,6 +45,7 @@ import {
   ArrowRightLeft,
   Bell,
   Radio,
+  Loader2,
 } from "lucide-react";
 
 // Web Audio API chime for live admin broadcast alerts
@@ -98,9 +100,10 @@ export default function ExamPage() {
   // Tab Switch Violation Count
   const [tabSwitchCount, setTabSwitchCount] = useState<number>(0);
 
-  // User Exam Starting Time
+  // User Exam Starting Time & Submit Lock
   const [examStartedAt, setExamStartedAt] = useState<string | null>(null);
   const [finalDurationFormatted, setFinalDurationFormatted] = useState<string | null>(null);
+  const [isSubmittingExam, setIsSubmittingExam] = useState<boolean>(false);
 
   // Fullscreen Gate Protection
   const {
@@ -159,6 +162,10 @@ export default function ExamPage() {
   // Timer per question
   const [secondsRemaining, setSecondsRemaining] = useState<number>(60);
   const timerRef = useRef<NodeJS.Timeout | null>(null);
+
+  // Admin 1-minute grace period when event is stopped/concluded
+  const [adminGraceSecondsRemaining, setAdminGraceSecondsRemaining] = useState<number | null>(null);
+  const graceTriggeredRef = useRef<boolean>(false);
 
   // ==================== CANDIDATE INPUT STATES ====================
   // Round 1 (MCQ): Selected option index (0, 1, 2, 3)
@@ -244,34 +251,49 @@ export default function ExamPage() {
     }
     setCurrentUser(user);
 
-    // Restore existing startedAt timestamp if previously started
-    const storedStart =
-      sessionStorage.getItem(`exam_started_at_${user.id}`) ||
-      localStorage.getItem(`exam_started_at_${user.id}`);
+    // Restore existing startedAt timestamp if previously started in active tab session
+    const storedStart = sessionStorage.getItem(`exam_started_at_${user.id}`);
     if (storedStart) {
       setExamStartedAt(storedStart);
     }
 
-    // Restore cached candidate answers if any
+    // Restore cached candidate answers & round/question progress if any
     try {
       const storedAnswers = sessionStorage.getItem(`exam_candidate_answers_${user.id}`);
       if (storedAnswers) {
         setCandidateAnswers(JSON.parse(storedAnswers));
       }
+      const storedProgress = sessionStorage.getItem(`exam_progress_${user.id}`);
+      if (storedProgress) {
+        const prog = JSON.parse(storedProgress);
+        if (typeof prog.activeRoundIndex === "number") setActiveRoundIndex(prog.activeRoundIndex);
+        if (typeof prog.currentQuestionIndex === "number") setCurrentQuestionIndex(prog.currentQuestionIndex);
+        if (prog.perRoundScores && typeof prog.perRoundScores === "object") setPerRoundScores(prog.perRoundScores);
+      }
     } catch (_) {}
 
-    // Check if team already attempted the exam
+    // Check if team already attempted the exam (in-memory + Firestore async check)
     if (hasUserSubmitted(user.id)) {
       setIsAlreadySubmitted(true);
       setIsInitializing(false);
       return;
     }
 
+    checkUserSubmittedAsync(user.id)
+      .then((already) => {
+        if (already) setIsAlreadySubmitted(true);
+      })
+      .catch(() => {});
+
     // Load quiz bank directly from Database
     const storeData = loadQuizData();
     setAllRounds(storeData.rounds);
     setAllQuestions(storeData.questions);
     setIsInitializing(false);
+
+    // Prefetch completion & ended routes so final transition is instant
+    router.prefetch("/exam/completed");
+    router.prefetch("/exam/ended");
 
     // Fetch latest questions directly from Database
     fetchQuizDataFromDB().then((dbData) => {
@@ -281,6 +303,17 @@ export default function ExamPage() {
       }
     });
   }, [router]);
+
+  // Persist active round/question/scores in active tab sessionStorage for refresh resilience
+  useEffect(() => {
+    if (!currentUser?.id) return;
+    try {
+      sessionStorage.setItem(
+        `exam_progress_${currentUser.id}`,
+        JSON.stringify({ activeRoundIndex, currentQuestionIndex, perRoundScores })
+      );
+    } catch (_) {}
+  }, [currentUser?.id, activeRoundIndex, currentQuestionIndex, perRoundScores]);
 
   // ==================== EVENT LIFECYCLE & LIVE BROADCAST MONITOR ====================
   // If admin stops the event (END EVENT), redirect to /exam/ended
@@ -338,12 +371,37 @@ export default function ExamPage() {
     };
 
     checkStatus();
-    const interval = setInterval(checkStatus, 3000);
+    const interval = setInterval(checkStatus, 5000);
+
+    // Keep 1-PC session heartbeat alive every 5 minutes during the 1-hour exam
+    const sendHeartbeat = async () => {
+      if (isCancelled || !currentUser?.id || !currentUser?.sessionToken) return;
+      try {
+        const res = await fetch("/api/auth/verify-session", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            teamId: currentUser.id,
+            token: currentUser.sessionToken,
+          }),
+        });
+        if (res.status === 409) {
+          const d = await res.json().catch(() => null);
+          if (d?.code === "INVALID_TOKEN") {
+            releaseAll();
+            router.push("/login");
+          }
+        }
+      } catch (_) {}
+    };
+    sendHeartbeat();
+    const heartbeatInterval = setInterval(sendHeartbeat, 5 * 60 * 1000);
 
     return () => {
       isCancelled = true;
       if (unsubFirestore) unsubFirestore();
       clearInterval(interval);
+      clearInterval(heartbeatInterval);
     };
   }, [router, releaseAll, currentUser, processIncomingAnnouncements]);
 
@@ -391,7 +449,7 @@ export default function ExamPage() {
   // ==================== INTERMEDIATE ROUND SAVE & LEADERBOARD SYNC ====================
   // Automatically persists progress and updates leaderboard at the end of each round
   const saveRoundProgress = useCallback(
-    (
+    async (
       currentScores: { [roundId: string]: number },
       currentAnswers: CandidateAnswerItem[],
       completedRounds: number
@@ -409,7 +467,6 @@ export default function ExamPage() {
       const storedStart =
         examStartedAt ||
         sessionStorage.getItem(`exam_started_at_${currentUser.id}`) ||
-        localStorage.getItem(`exam_started_at_${currentUser.id}`) ||
         nowIso;
 
       const startTime = new Date(storedStart);
@@ -437,18 +494,19 @@ export default function ExamPage() {
         completedRoundsCount: completedRounds,
       };
 
-      addResult(result);
+      await addResult(result);
     },
     [currentUser, examStartedAt, tabSwitchCount]
   );
 
   // ==================== FINAL EXAM SUBMISSION HANDLER ====================
   const finishExam = useCallback(
-    (
+    async (
       finalScores: { [roundId: string]: number },
       finalAnswers?: CandidateAnswerItem[]
     ) => {
-      if (!currentUser) return;
+      if (!currentUser || isSubmittingExam) return;
+      setIsSubmittingExam(true);
 
       // Release fullscreen lock upon completion
       releaseAll();
@@ -464,7 +522,6 @@ export default function ExamPage() {
       const storedStart =
         examStartedAt ||
         sessionStorage.getItem(`exam_started_at_${currentUser.id}`) ||
-        localStorage.getItem(`exam_started_at_${currentUser.id}`) ||
         finishIso;
 
       const startTime = new Date(storedStart);
@@ -501,21 +558,41 @@ export default function ExamPage() {
         completedRoundsCount: enabledRoundsWithQuestions.length,
       };
 
-      addResult(result);
-      setExamStage("final_submitted");
+      await Promise.race([
+        addResult(result),
+        new Promise((resolve) => setTimeout(resolve, 2500)),
+      ]);
+
+      try {
+        sessionStorage.setItem(
+          "codathan_completion",
+          JSON.stringify({
+            submissionId: `SUB-${Math.floor(10000 + Math.random() * 89999)}`,
+            submittedAt: finishIso,
+            teamId: currentUser.id,
+            teamName: currentUser.teamName || currentUser.name,
+          })
+        );
+        sessionStorage.removeItem(`exam_progress_${currentUser.id}`);
+      } catch (_) {}
+
+      releaseAll();
+      router.replace("/exam/completed");
     },
     [
       currentUser,
+      isSubmittingExam,
       examStartedAt,
       candidateAnswers,
       tabSwitchCount,
       enabledRoundsWithQuestions.length,
       releaseAll,
+      router,
     ]
   );
 
-  // ==================== ADMIN EVENT-END AUTO-SUBMISSION HANDLER ====================
-  const handleAutoSubmitOnEventEnd = useCallback(() => {
+  // ==================== ADMIN EVENT-END 1-MINUTE GRACE & AUTO-SUBMISSION ====================
+  const handleGraceExpireTimeout = useCallback(async () => {
     // Release fullscreen lock
     releaseAll();
 
@@ -546,7 +623,6 @@ export default function ExamPage() {
       const storedStart =
         examStartedAt ||
         sessionStorage.getItem(`exam_started_at_${currentUser.id}`) ||
-        localStorage.getItem(`exam_started_at_${currentUser.id}`) ||
         finishIso;
 
       const startTime = new Date(storedStart);
@@ -574,7 +650,7 @@ export default function ExamPage() {
         completedRoundsCount: activeRoundIndex + 1,
       };
 
-      addResult(result);
+      await addResult(result);
     }
 
     router.push("/exam/ended");
@@ -589,6 +665,20 @@ export default function ExamPage() {
     releaseAll,
     router,
   ]);
+
+  const handleAutoSubmitOnEventEnd = useCallback(() => {
+    if (examStage === "final_submitted") {
+      releaseAll();
+      router.push("/exam/ended");
+      return;
+    }
+
+    if (!graceTriggeredRef.current) {
+      graceTriggeredRef.current = true;
+      playNotificationChime();
+      setAdminGraceSecondsRemaining(60);
+    }
+  }, [examStage, releaseAll, router]);
 
   // Keep ref updated to latest closure
   autoSubmitOnEventEndRef.current = handleAutoSubmitOnEventEnd;
@@ -809,9 +899,9 @@ export default function ExamPage() {
     return () => window.removeEventListener("paste", handlePaste);
   }, [currentUser]);
 
-  // Timer Countdown Effect
+  // Timer Countdown Effect (paused during 1-minute admin grace period)
   useEffect(() => {
-    if (examStage !== "in_question") {
+    if (examStage !== "in_question" || adminGraceSecondsRemaining !== null) {
       if (timerRef.current) clearInterval(timerRef.current);
       return;
     }
@@ -830,7 +920,28 @@ export default function ExamPage() {
     return () => {
       if (timerRef.current) clearInterval(timerRef.current);
     };
-  }, [examStage, handleSaveAnswer]);
+  }, [examStage, adminGraceSecondsRemaining, handleSaveAnswer]);
+
+  // Admin 1-Minute Grace Period Countdown Effect
+  useEffect(() => {
+    if (adminGraceSecondsRemaining === null) return;
+    if (adminGraceSecondsRemaining <= 0) {
+      handleGraceExpireTimeout();
+      return;
+    }
+
+    const graceInterval = setInterval(() => {
+      setAdminGraceSecondsRemaining((prev) => {
+        if (prev === null || prev <= 1) {
+          clearInterval(graceInterval);
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+
+    return () => clearInterval(graceInterval);
+  }, [adminGraceSecondsRemaining, handleGraceExpireTimeout]);
 
   // Launch into exam from Gateway screen with fullscreen lock
   const handleGatewayLaunch = async () => {
@@ -841,13 +952,10 @@ export default function ExamPage() {
     }
 
     if (currentUser?.id) {
-      const existing =
-        sessionStorage.getItem(`exam_started_at_${currentUser.id}`) ||
-        localStorage.getItem(`exam_started_at_${currentUser.id}`);
+      const existing = sessionStorage.getItem(`exam_started_at_${currentUser.id}`);
       if (!existing) {
         const now = new Date().toISOString();
         sessionStorage.setItem(`exam_started_at_${currentUser.id}`, now);
-        localStorage.setItem(`exam_started_at_${currentUser.id}`, now);
         setExamStartedAt(now);
       }
     }
@@ -860,12 +968,9 @@ export default function ExamPage() {
     if (!currentRound) return;
 
     if (currentUser?.id && !examStartedAt) {
-      const existing =
-        sessionStorage.getItem(`exam_started_at_${currentUser.id}`) ||
-        localStorage.getItem(`exam_started_at_${currentUser.id}`);
+      const existing = sessionStorage.getItem(`exam_started_at_${currentUser.id}`);
       const now = existing || new Date().toISOString();
       sessionStorage.setItem(`exam_started_at_${currentUser.id}`, now);
-      localStorage.setItem(`exam_started_at_${currentUser.id}`, now);
       setExamStartedAt(now);
     }
 
@@ -1198,17 +1303,17 @@ export default function ExamPage() {
     );
   }
 
-  // Between Rounds Screen: "Round X submitted" with Continue button
+  // Between Rounds Screen: "Round X submitted" with Horizontal Round Stepper & Continue button
   if (examStage === "round_submitted") {
     const nextRound = enabledRoundsWithQuestions[activeRoundIndex + 1];
     return (
       <div className="min-h-screen bg-transparent relative z-10 flex items-center justify-center p-4">
-        <div className="max-w-md w-full bg-[#0c0e15]/95 backdrop-blur-md border border-[#c5a059]/40 p-8 rounded-2xl text-center space-y-6 shadow-[0_0_45px_rgba(0,0,0,0.85)] animate-fadeIn">
-          <div className="w-16 h-16 rounded-full bg-amber-500/10 border border-amber-500/40 text-amber-400 flex items-center justify-center mx-auto">
-            <Sparkles className="w-8 h-8 text-[#ffd700]" />
+        <div className="max-w-lg w-full bg-[#0c0e15]/95 backdrop-blur-md border border-[#c5a059]/40 p-6 sm:p-8 rounded-2xl text-center space-y-6 shadow-[0_0_45px_rgba(0,0,0,0.85)] animate-fadeIn">
+          <div className="w-16 h-16 rounded-full bg-emerald-500/15 border-2 border-emerald-400/60 text-emerald-400 flex items-center justify-center mx-auto shadow-[0_0_25px_rgba(16,185,129,0.3)]">
+            <CheckCircle2 className="w-8 h-8 text-emerald-400" />
           </div>
           <div className="space-y-1">
-            <span className="text-[10px] font-cinzel text-amber-300 uppercase tracking-widest">
+            <span className="text-[10px] font-cinzel text-emerald-300 uppercase tracking-widest">
               Section Completed
             </span>
             <h2 className="font-cinzel text-2xl font-bold text-[#ffd700]">
@@ -1217,6 +1322,66 @@ export default function ExamPage() {
             <p className="text-slate-300 text-xs">
               Answers locked securely. Proceed to the next round when ready.
             </p>
+          </div>
+
+          {/* Horizontal Round Progress Stepper (1 --- 2 --- 3 --- 4) */}
+          <div className="py-3 px-2 rounded-xl bg-[#131722]/80 border border-[#c5a059]/25">
+            <div className="flex items-center justify-between w-full">
+              {enabledRoundsWithQuestions.map((round, idx) => {
+                const isCompleted = idx <= activeRoundIndex;
+                const isNext = idx === activeRoundIndex + 1;
+                const isLast = idx === enabledRoundsWithQuestions.length - 1;
+                const isMovingConnector = idx === activeRoundIndex;
+                const isCompletedConnector = idx < activeRoundIndex;
+
+                return (
+                  <React.Fragment key={round.id}>
+                    <div className="flex flex-col items-center gap-1.5 shrink-0">
+                      <div
+                        className={`w-10 h-10 rounded-full flex items-center justify-center font-cinzel text-sm font-bold transition-all duration-300 ${
+                          isCompleted
+                            ? "bg-emerald-500/20 border-2 border-emerald-400 text-emerald-300 shadow-[0_0_16px_rgba(16,185,129,0.45)]"
+                            : isNext
+                            ? "bg-[#ffd700]/15 border-2 border-[#ffd700] text-[#ffd700] animate-pulse shadow-[0_0_18px_rgba(255,215,0,0.45)]"
+                            : "bg-[#0c0e15] border border-slate-700 text-slate-500"
+                        }`}
+                      >
+                        {isCompleted ? (
+                          <Check className="w-5 h-5 text-emerald-400 stroke-[2.5]" />
+                        ) : (
+                          <span>{idx + 1}</span>
+                        )}
+                      </div>
+                      <span
+                        className={`text-[10px] font-cinzel font-semibold tracking-wider uppercase ${
+                          isCompleted
+                            ? "text-emerald-400"
+                            : isNext
+                            ? "text-[#ffd700]"
+                            : "text-slate-500"
+                        }`}
+                      >
+                        {isCompleted ? "Done" : isNext ? "Next" : `R${idx + 1}`}
+                      </span>
+                    </div>
+
+                    {!isLast && (
+                      <div className="flex-1 mx-2 -mt-5 h-1.5 rounded-full bg-slate-800 relative overflow-hidden">
+                        {isCompletedConnector && (
+                          <div className="absolute inset-0 bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.6)]" />
+                        )}
+                        {isMovingConnector && (
+                          <div
+                            className="absolute inset-y-0 left-0 w-1/2 rounded-full bg-gradient-to-r from-emerald-400 via-[#ffd700] to-emerald-400 shadow-[0_0_10px_rgba(255,215,0,0.8)]"
+                            style={{ animation: "roundMoveLine 1.5s ease-in-out infinite" }}
+                          />
+                        )}
+                      </div>
+                    )}
+                  </React.Fragment>
+                );
+              })}
+            </div>
           </div>
 
           {nextRound && (
@@ -1235,6 +1400,17 @@ export default function ExamPage() {
             <ChevronRight className="w-4 h-4" />
           </button>
         </div>
+
+        <style jsx>{`
+          @keyframes roundMoveLine {
+            0% {
+              transform: translateX(-100%);
+            }
+            100% {
+              transform: translateX(200%);
+            }
+          }
+        `}</style>
       </div>
     );
   }
@@ -1335,7 +1511,7 @@ export default function ExamPage() {
   if (!currentQ || !currentRound) return null;
 
   return (
-    <div className="min-h-screen bg-transparent relative z-10 text-slate-200 flex flex-col font-sans select-none">
+    <div className="h-screen overflow-hidden bg-transparent relative z-10 text-slate-200 flex flex-col font-sans select-none">
       {/* FULLSCREEN GATE OVERLAY (Displayed when candidate exits fullscreen or switches app) */}
       {showOverlay && (
         <div className="fixed inset-0 z-50 bg-black/95 backdrop-blur-md flex items-center justify-center p-4">
@@ -1370,6 +1546,22 @@ export default function ExamPage() {
             >
               Resume Fullscreen
             </button>
+          </div>
+        </div>
+      )}
+
+      {/* URGENT 1-MINUTE ADMIN GRACE PERIOD BANNER */}
+      {adminGraceSecondsRemaining !== null && (
+        <div className="sticky top-0 z-50 w-full bg-rose-950/95 border-b-2 border-rose-500 px-4 py-3 text-center shadow-[0_0_30px_rgba(244,63,94,0.5)] animate-pulse">
+          <div className="max-w-5xl mx-auto flex items-center justify-center gap-2.5 text-xs sm:text-sm font-cinzel font-extrabold text-rose-100 tracking-wider uppercase">
+            <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+            <span>
+              ADMIN STOPPED EVENT — 1-MINUTE GRACE PERIOD REMAINING:{" "}
+              <strong className="font-mono text-[#ffd700]">
+                00:{String(adminGraceSecondsRemaining).padStart(2, "0")}
+              </strong>
+              . FINISH YOUR ANSWERS. THEY WILL BE AUTO-SUBMITTED AT 00:00.
+            </span>
           </div>
         </div>
       )}
@@ -1433,7 +1625,7 @@ export default function ExamPage() {
       )}
 
       {/* Header: Strictly NO running score */}
-      <header className="sticky top-0 z-30 bg-[#0c0e15]/90 backdrop-blur-md border-b border-[#c5a059]/30 px-4 sm:px-8 py-3 flex items-center justify-between">
+      <header className="shrink-0 z-30 bg-[#0c0e15]/90 backdrop-blur-md border-b border-[#c5a059]/30 px-4 sm:px-6 py-2.5 flex items-center justify-between">
         <div className="flex items-center gap-3">
           <div className="w-8 h-8 rounded-lg bg-amber-500/10 border border-amber-500/30 flex items-center justify-center text-[#ffd700]">
             <Layers className="w-4 h-4" />
@@ -1479,29 +1671,29 @@ export default function ExamPage() {
         </div>
       </header>
 
-      {/* Main Question Body */}
-      <main className="flex-1 max-w-4xl w-full mx-auto p-4 sm:p-8 flex flex-col justify-between">
-        <div className="space-y-6">
+      {/* Main Question Body (Zero-Scroll Single-Viewport Aligned) */}
+      <main className="flex-1 min-h-0 overflow-hidden max-w-5xl w-full mx-auto px-4 sm:px-6 py-2 flex flex-col justify-center">
+        <div className="space-y-2.5 w-full">
           {/* Question Text Box (STRICTLY NO MARKS DISPLAYED) */}
-          <div className="p-6 sm:p-8 rounded-2xl bg-[#0a0d14]/90 backdrop-blur-md border border-[#c5a059]/40 shadow-[0_0_35px_rgba(0,0,0,0.8)] space-y-3 relative overflow-hidden">
+          <div className="p-3.5 sm:p-4 rounded-2xl bg-[#0a0d14]/90 backdrop-blur-md border border-[#c5a059]/40 shadow-[0_0_30px_rgba(0,0,0,0.8)] space-y-1 relative overflow-hidden">
             <div className="absolute top-0 left-0 right-0 h-[2px] bg-gradient-to-r from-transparent via-[#ffd700] to-transparent" />
             <div className="flex items-center justify-between">
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-500/10 border border-amber-500/30 text-[11px] font-cinzel text-amber-300 uppercase tracking-widest font-semibold">
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-500/10 border border-amber-500/30 text-[10px] font-cinzel text-amber-300 uppercase tracking-widest font-semibold">
                 <Sparkles className="w-3 h-3 text-[#ffd700]" />
                 <span>Question {currentQuestionIndex + 1} of {roundQuestions.length}</span>
               </span>
-              <span className="text-[11px] font-cinzel text-slate-400 uppercase tracking-wider">
+              <span className="text-[10px] font-cinzel text-slate-400 uppercase tracking-wider">
                 {currentRound.title}
               </span>
             </div>
-            <h2 className="text-base sm:text-lg font-medium text-white leading-relaxed pt-1">
-              {currentQ.question}
+            <h2 className="text-sm sm:text-base font-medium text-white leading-relaxed pt-1 whitespace-pre-wrap break-words max-h-[30vh] overflow-y-auto">
+              {(currentQ.question || "").replace(/\\n/g, "\n").replace(/\\t/g, "  ")}
             </h2>
           </div>
 
           {/* ================= ROUND 1: CLASSIC MCQ ================= */}
           {currentQ.type === "mcq" && (
-            <div className="grid grid-cols-1 gap-3 sm:gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {shuffledMcqOptions.map((opt, optIdx) => {
                 const label = String.fromCharCode(65 + optIdx);
                 const isSelected = selectedMcqOption === opt.originalIndex;
@@ -1511,14 +1703,14 @@ export default function ExamPage() {
                     key={opt.originalIndex}
                     type="button"
                     onClick={() => setSelectedMcqOption(opt.originalIndex)}
-                    className={`w-full p-4 rounded-xl border text-left transition-all flex items-center gap-4 cursor-pointer ${
+                    className={`w-full p-3.5 sm:p-4 rounded-xl border text-left transition-all flex items-center gap-3.5 cursor-pointer ${
                       isSelected
                         ? "bg-[#1a233a] border-[#ffd700] shadow-[0_0_15px_rgba(255,215,0,0.25)] text-white"
                         : "bg-[#0c0e15] border-[#c5a059]/25 hover:border-[#c5a059]/60 text-slate-300"
                     }`}
                   >
                     <div
-                      className={`w-9 h-9 rounded-lg font-cinzel font-bold text-sm flex items-center justify-center shrink-0 border ${
+                      className={`w-8 h-8 rounded-lg font-cinzel font-bold text-xs flex items-center justify-center shrink-0 border ${
                         isSelected
                           ? "bg-[#ffd700] text-black border-[#ffd700]"
                           : "bg-[#131722] text-[#ffd700] border-[#c5a059]/40"
@@ -1526,7 +1718,7 @@ export default function ExamPage() {
                     >
                       {label}
                     </div>
-                    <span className="text-sm sm:text-base font-sans">{opt.text}</span>
+                    <span className="text-sm font-sans leading-snug">{opt.text}</span>
                   </button>
                 );
               })}
@@ -1535,95 +1727,93 @@ export default function ExamPage() {
 
           {/* ================= ROUND 2: LETTER HUNT (DECODER MATRIX) ================= */}
           {currentQ.type === "letter-hunt" && (
-            <div className="space-y-6">
-              <div className="p-5 sm:p-7 rounded-2xl bg-[#0a0d14]/90 backdrop-blur-md border border-[#c5a059]/40 shadow-[0_0_40px_rgba(0,0,0,0.8)] space-y-6">
-                {/* Console Bar */}
-                <div className="flex items-center justify-between border-b border-[#c5a059]/20 pb-3">
-                  <div className="flex items-center gap-2">
-                    <span className="w-2.5 h-2.5 rounded-full bg-[#ffd700] animate-pulse" />
-                    <span className="text-xs font-cinzel text-amber-300 font-bold uppercase tracking-wider">
-                      Cipher Decoder Arena
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-2 sm:gap-3">
-                    <span className="text-[11px] font-mono text-slate-300 bg-[#131722] px-2.5 py-1 rounded-lg border border-[#c5a059]/30">
-                      {letterHuntBoxes.filter((b) => b !== "").length} / {letterHuntBoxes.length} filled
-                    </span>
+            <div className="p-4 sm:p-5 rounded-2xl bg-[#0a0d14]/90 backdrop-blur-md border border-[#c5a059]/40 shadow-[0_0_30px_rgba(0,0,0,0.8)] space-y-3.5">
+              {/* Console Bar */}
+              <div className="flex items-center justify-between border-b border-[#c5a059]/20 pb-2.5">
+                <div className="flex items-center gap-2">
+                  <span className="w-2 h-2 rounded-full bg-[#ffd700] animate-pulse" />
+                  <span className="text-xs font-cinzel text-amber-300 font-bold uppercase tracking-wider">
+                    Cipher Decoder Arena
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="text-[11px] font-mono text-slate-300 bg-[#131722] px-2.5 py-0.5 rounded-lg border border-[#c5a059]/30">
+                    {letterHuntBoxes.filter((b) => b !== "").length} / {letterHuntBoxes.length} filled
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleLetterHuntClearAll}
+                    className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 text-rose-300 text-[11px] font-cinzel transition-all cursor-pointer"
+                    title="Clear all placed letters"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    <span>Reset</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Solution Placement Slots */}
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center justify-center gap-2 p-3 bg-gradient-to-b from-[#131929]/80 to-[#0a0d14] border border-[#c5a059]/30 rounded-xl shadow-inner min-h-[68px]">
+                  {letterHuntBoxes.map((letter, idx) => (
                     <button
+                      key={idx}
                       type="button"
-                      onClick={handleLetterHuntClearAll}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 text-rose-300 text-[11px] font-cinzel transition-all cursor-pointer"
-                      title="Clear all placed letters"
+                      onClick={() => handleBoxClick(idx)}
+                      className={`group relative w-10 h-11 sm:w-11 sm:h-12 rounded-xl border-2 font-mono text-lg sm:text-xl font-black flex items-center justify-center transition-all cursor-pointer ${
+                        letter
+                          ? "bg-gradient-to-br from-[#1a233d] to-[#121626] border-[#ffd700] text-[#ffd700] shadow-[0_0_15px_rgba(255,215,0,0.3)] hover:scale-105 active:scale-95"
+                          : "bg-[#090b11]/80 border-dashed border-[#c5a059]/40 text-slate-600 hover:border-[#ffd700]/70 hover:bg-[#0f131f]"
+                      }`}
                     >
-                      <RotateCcw className="w-3 h-3" />
-                      <span>Reset</span>
+                      <span className="absolute top-0.5 left-1 text-[8px] font-mono text-slate-500 group-hover:text-amber-400/80">
+                        {idx + 1}
+                      </span>
+
+                      {letter ? (
+                        <>
+                          <span className="animate-popIn">{letter}</span>
+                          <span className="absolute -top-1.5 -right-1.5 w-3.5 h-3.5 rounded-full bg-rose-500 text-white text-[8px] flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity shadow">
+                            ✕
+                          </span>
+                        </>
+                      ) : (
+                        <span className="w-1.5 h-1.5 rounded-full bg-slate-700 group-hover:bg-[#ffd700]/50" />
+                      )}
                     </button>
-                  </div>
+                  ))}
                 </div>
 
-                {/* Solution Placement Slots (Holographic Rack) */}
-                <div className="space-y-3">
-                  <div className="flex flex-wrap items-center justify-center gap-2 sm:gap-3 p-4 sm:p-6 bg-gradient-to-b from-[#131929]/80 to-[#0a0d14] border border-[#c5a059]/30 rounded-2xl shadow-inner min-h-[90px]">
-                    {letterHuntBoxes.map((letter, idx) => (
-                      <button
-                        key={idx}
-                        type="button"
-                        onClick={() => handleBoxClick(idx)}
-                        className={`group relative w-12 h-14 sm:w-14 sm:h-18 rounded-2xl border-2 font-mono text-xl sm:text-2xl font-black flex items-center justify-center transition-all cursor-pointer ${
-                          letter
-                            ? "bg-gradient-to-br from-[#1a233d] to-[#121626] border-[#ffd700] text-[#ffd700] shadow-[0_0_20px_rgba(255,215,0,0.35),inset_0_1px_1px_rgba(255,255,255,0.2)] hover:scale-105 active:scale-95"
-                            : "bg-[#090b11]/80 border-dashed border-[#c5a059]/40 text-slate-600 hover:border-[#ffd700]/70 hover:bg-[#0f131f]"
-                        }`}
-                      >
-                        <span className="absolute top-1 left-1.5 text-[9px] font-mono text-slate-500 group-hover:text-amber-400/80">
-                          {idx + 1}
-                        </span>
+                <div className="flex items-center justify-center gap-1.5 text-center text-[11px] text-slate-400 font-sans">
+                  <Sparkles className="w-3 h-3 text-[#ffd700]" />
+                  <span>Click or type letters to place them. Click a filled tile or press Backspace to remove.</span>
+                </div>
+              </div>
 
-                        {letter ? (
-                          <>
-                            <span className="animate-popIn">{letter}</span>
-                            <span className="absolute -top-1.5 -right-1.5 w-4 h-4 rounded-full bg-rose-500 text-white text-[9px] flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity shadow">
-                              ✕
-                            </span>
-                          </>
-                        ) : (
-                          <span className="w-1.5 h-1.5 rounded-full bg-slate-700 group-hover:bg-[#ffd700]/50" />
-                        )}
-                      </button>
-                    ))}
-                  </div>
-
-                  <div className="flex items-center justify-center gap-1.5 text-center text-[11px] text-slate-400 font-sans">
-                    <Sparkles className="w-3.5 h-3.5 text-[#ffd700]" />
-                    <span>Click or type letters to place them. Click a filled tile or press Backspace to remove.</span>
-                  </div>
+              {/* Available Scrambled Letter Runes */}
+              <div className="space-y-1.5">
+                <div className="text-center">
+                  <span className="text-[10px] font-cinzel text-amber-300/80 uppercase tracking-widest">
+                    Available Cipher Runes
+                  </span>
                 </div>
 
-                {/* Available Scrambled Letter Runes */}
-                <div className="space-y-2 pt-2">
-                  <div className="text-center">
-                    <span className="text-[10px] font-cinzel text-amber-300/80 uppercase tracking-widest">
-                      Available Cipher Runes
-                    </span>
-                  </div>
-
-                  <div className="flex flex-wrap items-center justify-center gap-2.5 sm:gap-3 max-w-xl mx-auto p-4 rounded-2xl bg-[#0c0f18] border border-[#c5a059]/20">
-                    {letterHuntTiles.map((tile) => (
-                      <button
-                        key={tile.id}
-                        type="button"
-                        disabled={tile.used}
-                        onClick={() => handleTileClick(tile.id)}
-                        className={`w-11 h-13 sm:w-13 sm:h-15 rounded-xl border font-mono text-lg sm:text-xl font-black flex items-center justify-center transition-all ${
-                          tile.used
-                            ? "opacity-20 bg-slate-900/60 border-slate-800 text-slate-600 scale-95 cursor-not-allowed shadow-none"
-                            : "bg-gradient-to-b from-[#1c243c] to-[#111524] border-[#c5a059]/60 text-amber-200 hover:text-[#ffd700] hover:border-[#ffd700] shadow-[0_4px_0_#755823] hover:shadow-[0_2px_0_#755823] hover:translate-y-0.5 active:translate-y-1 active:shadow-none cursor-pointer"
-                        }`}
-                      >
-                        {tile.letter}
-                      </button>
-                    ))}
-                  </div>
+                <div className="flex flex-wrap items-center justify-center gap-2 max-w-xl mx-auto p-3 rounded-xl bg-[#0c0f18] border border-[#c5a059]/20">
+                  {letterHuntTiles.map((tile) => (
+                    <button
+                      key={tile.id}
+                      type="button"
+                      disabled={tile.used}
+                      onClick={() => handleTileClick(tile.id)}
+                      className={`w-9 h-10 sm:w-10 sm:h-11 rounded-lg border font-mono text-base sm:text-lg font-black flex items-center justify-center transition-all ${
+                        tile.used
+                          ? "opacity-20 bg-slate-900/60 border-slate-800 text-slate-600 scale-95 cursor-not-allowed shadow-none"
+                          : "bg-gradient-to-b from-[#1c243c] to-[#111524] border-[#c5a059]/60 text-amber-200 hover:text-[#ffd700] hover:border-[#ffd700] shadow-[0_3px_0_#755823] hover:shadow-[0_1px_0_#755823] hover:translate-y-0.5 active:translate-y-1 active:shadow-none cursor-pointer"
+                      }`}
+                    >
+                      {tile.letter}
+                    </button>
+                  ))}
                 </div>
               </div>
             </div>
@@ -1631,48 +1821,46 @@ export default function ExamPage() {
 
           {/* ================= ROUND 3: PICTURE LINK (SYNAPSE CLUES) ================= */}
           {currentQ.type === "picture-link" && (
-            <div className="space-y-6">
-              <div className="p-5 sm:p-7 rounded-2xl bg-[#0a0d14]/90 backdrop-blur-md border border-[#c5a059]/40 shadow-[0_0_40px_rgba(0,0,0,0.8)] space-y-6">
-                <div className="flex items-center justify-between border-b border-[#c5a059]/20 pb-3">
+            <div>
+              <div className="p-4 sm:p-5 rounded-2xl bg-[#0a0d14]/90 backdrop-blur-md border border-[#c5a059]/40 shadow-[0_0_30px_rgba(0,0,0,0.8)] space-y-3.5">
+                <div className="flex items-center justify-between border-b border-[#c5a059]/20 pb-2">
                   <div className="flex items-center gap-2">
                     <Eye className="w-4 h-4 text-[#ffd700]" />
                     <span className="text-xs font-cinzel text-amber-300 font-bold uppercase tracking-wider">
                       Synapse Visual Clues
                     </span>
                   </div>
-                  <span className="text-[11px] font-mono text-slate-300 bg-[#131722] px-2.5 py-1 rounded-lg border border-[#c5a059]/30">
+                  <span className="text-[11px] font-mono text-slate-300 bg-[#131722] px-2.5 py-0.5 rounded-lg border border-[#c5a059]/30">
                     {(currentQ.images || []).length} Clues Exhibited
                   </span>
                 </div>
 
-                {/* Gallery of Clue Images with Glowing Connectors (Adapts to any custom count of images) */}
-                <div className="flex flex-wrap items-center justify-center gap-4 sm:gap-6 py-2">
+                {/* Gallery of Clue Images with Glowing Connectors */}
+                <div className="flex flex-wrap items-center justify-center gap-3 sm:gap-4 py-1">
                   {(currentQ.images || []).map((imgUrl, imgIdx) => (
                     <React.Fragment key={imgIdx}>
                       <div
-                        className={`group relative rounded-2xl overflow-hidden border-2 border-[#c5a059]/50 bg-[#0d1019] shadow-[0_10px_30px_rgba(0,0,0,0.8)] hover:border-[#ffd700] hover:shadow-[0_0_25px_rgba(255,215,0,0.3)] transition-all ${
+                        className={`group relative rounded-xl overflow-hidden border-2 border-[#c5a059]/50 bg-[#0d1019] shadow-[0_8px_20px_rgba(0,0,0,0.8)] hover:border-[#ffd700] hover:shadow-[0_0_20px_rgba(255,215,0,0.3)] transition-all ${
                           (currentQ.images?.length || 1) === 1
-                            ? "w-full max-w-md h-56 sm:h-68"
+                            ? "w-full max-w-sm h-40 sm:h-48"
                             : (currentQ.images?.length || 2) === 2
-                            ? "w-full max-w-[280px] h-48 sm:h-56"
+                            ? "w-44 sm:w-56 h-32 sm:h-40"
                             : (currentQ.images?.length || 3) === 3
-                            ? "w-full max-w-[230px] h-40 sm:h-48"
-                            : "w-full max-w-[190px] h-36 sm:h-44"
+                            ? "w-36 sm:w-48 h-28 sm:h-36"
+                            : "w-32 sm:w-40 h-28 sm:h-32"
                         }`}
                       >
-                        {/* Clue Index Badge */}
-                        <div className="absolute top-2.5 left-2.5 z-10 px-2.5 py-1 rounded-lg bg-black/70 backdrop-blur-md border border-[#c5a059]/40 text-[10px] font-cinzel text-[#ffd700] font-bold">
+                        <div className="absolute top-2 left-2 z-10 px-2 py-0.5 rounded bg-black/70 backdrop-blur-md border border-[#c5a059]/40 text-[9px] font-cinzel text-[#ffd700] font-bold">
                           CLUE 0{imgIdx + 1}
                         </div>
 
-                        {/* Zoom Button */}
                         <button
                           type="button"
                           onClick={() => setPreviewImage(imgUrl)}
-                          className="absolute top-2.5 right-2.5 z-10 w-8 h-8 rounded-lg bg-black/70 backdrop-blur-md border border-[#c5a059]/40 text-amber-200 hover:text-white hover:border-[#ffd700] flex items-center justify-center transition-all cursor-pointer opacity-80 group-hover:opacity-100"
+                          className="absolute top-2 right-2 z-10 w-7 h-7 rounded bg-black/70 backdrop-blur-md border border-[#c5a059]/40 text-amber-200 hover:text-white hover:border-[#ffd700] flex items-center justify-center transition-all cursor-pointer opacity-80 group-hover:opacity-100"
                           title="Click to enlarge image"
                         >
-                          <ZoomIn className="w-4 h-4" />
+                          <ZoomIn className="w-3.5 h-3.5" />
                         </button>
 
                         <Image
@@ -1680,19 +1868,18 @@ export default function ExamPage() {
                           alt={`Clue ${imgIdx + 1}`}
                           fill
                           unoptimized
-                          className="object-cover group-hover:scale-108 transition-transform duration-500 ease-out"
+                          className="object-cover group-hover:scale-105 transition-transform duration-500 ease-out"
                         />
 
                         <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent pointer-events-none" />
                       </div>
 
-                      {/* Stylized Nexus Connector */}
                       {imgIdx < (currentQ.images?.length || 0) - 1 && (
-                        <div className="flex flex-col items-center justify-center py-2 md:py-0">
-                          <div className="w-10 h-10 rounded-full bg-[#131722] border-2 border-[#ffd700]/70 text-[#ffd700] flex items-center justify-center shadow-[0_0_15px_rgba(255,215,0,0.3)]">
-                            <Link2 className="w-5 h-5 animate-pulse" />
+                        <div className="flex flex-col items-center justify-center">
+                          <div className="w-8 h-8 rounded-full bg-[#131722] border border-[#ffd700]/70 text-[#ffd700] flex items-center justify-center shadow-[0_0_12px_rgba(255,215,0,0.3)]">
+                            <Link2 className="w-4 h-4 animate-pulse" />
                           </div>
-                          <span className="text-[10px] font-cinzel text-amber-400/80 uppercase mt-1">LINK</span>
+                          <span className="text-[9px] font-cinzel text-amber-400/80 uppercase mt-0.5">LINK</span>
                         </div>
                       )}
                     </React.Fragment>
@@ -1700,15 +1887,10 @@ export default function ExamPage() {
                 </div>
 
                 {/* Connecting Answer Input Console */}
-                <div className="max-w-md mx-auto space-y-3 pt-2">
-                  <div className="text-center space-y-1">
-                    <label className="block text-xs font-cinzel font-bold text-[#ffd700] uppercase tracking-widest">
-                      Connecting Word / Phrase Solution
-                    </label>
-                    <p className="text-[11px] text-slate-400 font-sans">
-                      Find the single common thread connecting all the visual clues above.
-                    </p>
-                  </div>
+                <div className="max-w-md mx-auto space-y-1.5">
+                  <label className="block text-center text-[11px] font-cinzel font-bold text-[#ffd700] uppercase tracking-widest">
+                    Connecting Word / Phrase Solution
+                  </label>
 
                   <div className="relative">
                     <input
@@ -1717,13 +1899,13 @@ export default function ExamPage() {
                       value={pictureLinkInput}
                       onChange={(e) => setPictureLinkInput(e.target.value)}
                       placeholder="ENTER CONNECTING ANSWER..."
-                      className="w-full text-center uppercase tracking-widest font-mono text-base sm:text-lg py-3.5 px-10 rounded-xl bg-[#0e121d] border-2 border-[#c5a059]/50 text-white placeholder:text-slate-600 focus:border-[#ffd700] focus:shadow-[0_0_20px_rgba(255,215,0,0.3)] focus:outline-none transition-all"
+                      className="w-full text-center uppercase tracking-widest font-mono text-sm sm:text-base py-2.5 px-10 rounded-xl bg-[#0e121d] border-2 border-[#c5a059]/50 text-white placeholder:text-slate-600 focus:border-[#ffd700] focus:shadow-[0_0_16px_rgba(255,215,0,0.3)] focus:outline-none transition-all"
                     />
                     {pictureLinkInput && (
                       <button
                         type="button"
                         onClick={() => setPictureLinkInput("")}
-                        className="absolute right-3 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full bg-slate-800 text-slate-400 hover:text-white flex items-center justify-center text-xs"
+                        className="absolute right-3 top-1/2 -translate-y-1/2 w-5 h-5 rounded-full bg-slate-800 text-slate-400 hover:text-white flex items-center justify-center text-[10px]"
                       >
                         ✕
                       </button>
@@ -1764,179 +1946,171 @@ export default function ExamPage() {
 
           {/* ================= ROUND 4: MATCH THE ORDER (RELATIONAL MATRIX) ================= */}
           {currentQ.type === "match-order" && (
-            <div className="space-y-6">
-              <div className="p-5 sm:p-7 rounded-2xl bg-[#0a0d14]/90 backdrop-blur-md border border-[#c5a059]/40 shadow-[0_0_40px_rgba(0,0,0,0.8)] space-y-6">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between border-b border-[#c5a059]/20 pb-3 gap-3">
-                  <div className="flex items-center gap-2">
-                    <ArrowRightLeft className="w-4 h-4 text-[#ffd700]" />
-                    <span className="text-xs font-cinzel text-amber-300 font-bold uppercase tracking-wider">
-                      Relational Pairing Matrix
-                    </span>
-                  </div>
-
-                  <div className="flex items-center gap-3">
-                    <div className="flex items-center gap-2 bg-[#131722] px-3 py-1 rounded-xl border border-[#c5a059]/30">
-                      <span className="text-[11px] font-mono text-amber-200">
-                        {Object.keys(matchPairs).length} / {(currentQ.pairs || []).length} Pairs Linked
-                      </span>
-                      <div className="w-16 h-1.5 rounded-full bg-slate-800 overflow-hidden">
-                        <div
-                          className="h-full bg-gradient-to-r from-emerald-500 to-[#ffd700] transition-all duration-300"
-                          style={{
-                            width: `${(Object.keys(matchPairs).length / Math.max(1, (currentQ.pairs || []).length)) * 100}%`,
-                          }}
-                        />
-                      </div>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={handleResetAllMatches}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 text-rose-300 text-[11px] font-cinzel transition-all cursor-pointer"
-                      title="Reset all connections"
-                    >
-                      <RotateCcw className="w-3 h-3" />
-                      <span>Reset</span>
-                    </button>
-                  </div>
-                </div>
-
-                {/* Instructions Pill */}
-                <div className="p-3 rounded-xl bg-[#131722]/80 border border-[#c5a059]/20 flex flex-col sm:flex-row sm:items-center justify-between text-xs text-slate-300 font-sans gap-2">
-                  <span>
-                    <strong className="text-[#ffd700]">Step 1:</strong> Tap an item in Column A to select it.{" "}
-                    <strong className="text-[#ffd700]">Step 2:</strong> Tap its matching answer in Column B.
+            <div className="p-4 sm:p-5 rounded-2xl bg-[#0a0d14]/90 backdrop-blur-md border border-[#c5a059]/40 shadow-[0_0_30px_rgba(0,0,0,0.8)] space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between border-b border-[#c5a059]/20 pb-2 gap-2">
+                <div className="flex items-center gap-2">
+                  <ArrowRightLeft className="w-4 h-4 text-[#ffd700]" />
+                  <span className="text-xs font-cinzel text-amber-300 font-bold uppercase tracking-wider">
+                    Relational Pairing Matrix
                   </span>
-                  {selectedSubQId && (
-                    <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-500/20 border border-amber-500/40 text-amber-300 text-[11px] font-cinzel animate-pulse shrink-0">
-                      <span>Selecting pair...</span>
-                    </span>
-                  )}
                 </div>
 
-                {/* Dual Synchronized Columns */}
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-6">
-                  {/* Left Column: Questions */}
-                  <div className="space-y-3">
-                    <div className="text-xs font-cinzel text-amber-400 uppercase tracking-wider font-semibold flex items-center gap-1.5">
-                      <span>Column A: Target Items</span>
+                <div className="flex items-center gap-2.5">
+                  <div className="flex items-center gap-2 bg-[#131722] px-2.5 py-0.5 rounded-lg border border-[#c5a059]/30">
+                    <span className="text-[11px] font-mono text-amber-200">
+                      {Object.keys(matchPairs).length} / {(currentQ.pairs || []).length} Linked
+                    </span>
+                    <div className="w-14 h-1.5 rounded-full bg-slate-800 overflow-hidden">
+                      <div
+                        className="h-full bg-gradient-to-r from-emerald-500 to-[#ffd700] transition-all duration-300"
+                        style={{
+                          width: `${(Object.keys(matchPairs).length / Math.max(1, (currentQ.pairs || []).length)) * 100}%`,
+                        }}
+                      />
                     </div>
-
-                    {(currentQ.pairs || []).map((pair, idx) => {
-                      const isSelected = selectedSubQId === pair.id;
-                      const pairedAnswer = matchPairs[pair.id];
-                      const matchedChoiceIdx = pairedAnswer
-                        ? shuffledMatchAnswers.indexOf(pairedAnswer)
-                        : -1;
-                      const matchedChoiceLetter =
-                        matchedChoiceIdx !== -1
-                          ? String.fromCharCode(65 + matchedChoiceIdx)
-                          : "";
-
-                      return (
-                        <div
-                          key={pair.id}
-                          onClick={() => handleSubQuestionClick(pair.id)}
-                          className={`w-full p-4 rounded-xl border text-left transition-all flex items-center justify-between cursor-pointer ${
-                            isSelected
-                              ? "bg-gradient-to-r from-[#1c243c] to-[#121626] border-2 border-[#ffd700] shadow-[0_0_20px_rgba(255,215,0,0.3)] text-white"
-                              : pairedAnswer
-                              ? "bg-[#0f1b1a] border-emerald-500/50 shadow-[0_0_12px_rgba(16,185,129,0.12)] hover:border-emerald-400"
-                              : "bg-[#0c0f18] border-[#c5a059]/30 hover:border-[#c5a059]/70 text-slate-300"
-                          }`}
-                        >
-                          <div className="flex items-center gap-2.5">
-                            <span
-                              className={`w-7 h-7 rounded-lg font-mono text-xs font-bold flex items-center justify-center border shrink-0 ${
-                                isSelected
-                                  ? "bg-[#ffd700] text-black border-[#ffd700]"
-                                  : pairedAnswer
-                                  ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/40"
-                                  : "bg-[#131722] text-[#ffd700] border-[#c5a059]/40"
-                              }`}
-                            >
-                              {idx + 1}
-                            </span>
-                            <span className="text-sm font-sans font-medium text-white">
-                              {pair.question}
-                            </span>
-                          </div>
-
-                          {pairedAnswer ? (
-                            <div className="flex items-center gap-2 shrink-0">
-                              <span className="inline-flex items-center gap-1 text-[11px] px-2.5 py-1 rounded-lg bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 font-mono font-bold">
-                                <Check className="w-3 h-3" />
-                                <span>Choice [{matchedChoiceLetter}]</span>
-                              </span>
-                              <button
-                                type="button"
-                                onClick={(e) => handleClearPair(e, pair.id)}
-                                className="p-1 rounded text-slate-400 hover:text-rose-400 text-[11px] hover:underline"
-                                title="Remove connection"
-                              >
-                                Clear
-                              </button>
-                            </div>
-                          ) : isSelected ? (
-                            <span className="text-[10px] font-cinzel text-amber-300 uppercase tracking-wider animate-pulse shrink-0">
-                              Pick Choice →
-                            </span>
-                          ) : null}
-                        </div>
-                      );
-                    })}
                   </div>
 
-                  {/* Right Column: Answers */}
-                  <div className="space-y-3">
-                    <div className="text-xs font-cinzel text-amber-400 uppercase tracking-wider font-semibold flex items-center gap-1.5">
-                      <span>Column B: Matching Choices</span>
-                    </div>
+                  <button
+                    type="button"
+                    onClick={handleResetAllMatches}
+                    className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 text-rose-300 text-[11px] font-cinzel transition-all cursor-pointer"
+                    title="Reset all connections"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    <span>Reset</span>
+                  </button>
+                </div>
+              </div>
 
-                    {shuffledMatchAnswers.map((ansText, ansIdx) => {
-                      const matchedSubQId = Object.keys(matchPairs).find(
-                        (key) => matchPairs[key] === ansText
-                      );
-                      const matchedIndex = (currentQ.pairs || []).findIndex(
-                        (p) => p.id === matchedSubQId
-                      );
+              {/* Instructions Pill */}
+              <div className="py-2 px-3 rounded-xl bg-[#131722]/80 border border-[#c5a059]/20 flex flex-col sm:flex-row sm:items-center justify-between text-[11px] text-slate-300 font-sans gap-2">
+                <span>
+                  <strong className="text-[#ffd700]">Step 1:</strong> Tap an item in Column A.{" "}
+                  <strong className="text-[#ffd700]">Step 2:</strong> Tap its match in Column B.
+                </span>
+                {selectedSubQId && (
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-500/20 border border-amber-500/40 text-amber-300 text-[10px] font-cinzel animate-pulse shrink-0">
+                    <span>Selecting pair...</span>
+                  </span>
+                )}
+              </div>
 
-                      const isAvailableForSelected = selectedSubQId && !matchedSubQId;
+              {/* Dual Synchronized Equal-Height Grid */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-x-4 gap-y-2 items-stretch">
+                <div className="text-[11px] font-cinzel text-amber-400 uppercase tracking-wider font-semibold">
+                  Column A: Target Items
+                </div>
+                <div className="hidden md:block text-[11px] font-cinzel text-amber-400 uppercase tracking-wider font-semibold">
+                  Column B: Matching Choices
+                </div>
 
-                      return (
+                {(currentQ.pairs || []).map((pair, idx) => {
+                  const isSelected = selectedSubQId === pair.id;
+                  const pairedAnswer = matchPairs[pair.id];
+                  const matchedChoiceIdx = pairedAnswer
+                    ? shuffledMatchAnswers.indexOf(pairedAnswer)
+                    : -1;
+                  const matchedChoiceLetter =
+                    matchedChoiceIdx !== -1
+                      ? String.fromCharCode(65 + matchedChoiceIdx)
+                      : "";
+
+                  const ansText = shuffledMatchAnswers[idx];
+                  const matchedSubQId = ansText
+                    ? Object.keys(matchPairs).find((key) => matchPairs[key] === ansText)
+                    : undefined;
+                  const matchedIndex = matchedSubQId
+                    ? (currentQ.pairs || []).findIndex((p) => p.id === matchedSubQId)
+                    : -1;
+                  const isAvailableForSelected = selectedSubQId && !matchedSubQId;
+
+                  return (
+                    <React.Fragment key={pair.id}>
+                      {/* Left Card: Target Item */}
+                      <div
+                        onClick={() => handleSubQuestionClick(pair.id)}
+                        className={`w-full h-full min-h-[44px] px-3 py-2 rounded-xl border text-left transition-all flex items-center justify-between gap-2 cursor-pointer ${
+                          isSelected
+                            ? "bg-gradient-to-r from-[#1c243c] to-[#121626] border-2 border-[#ffd700] shadow-[0_0_15px_rgba(255,215,0,0.3)] text-white"
+                            : pairedAnswer
+                            ? "bg-[#0f1b1a] border-emerald-500/50 hover:border-emerald-400"
+                            : "bg-[#0c0f18] border-[#c5a059]/30 hover:border-[#c5a059]/70 text-slate-300"
+                        }`}
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span
+                            className={`w-6 h-6 rounded-md font-mono text-[11px] font-bold flex items-center justify-center border shrink-0 ${
+                              isSelected
+                                ? "bg-[#ffd700] text-black border-[#ffd700]"
+                                : pairedAnswer
+                                ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/40"
+                                : "bg-[#131722] text-[#ffd700] border-[#c5a059]/40"
+                            }`}
+                          >
+                            {idx + 1}
+                          </span>
+                          <span className="text-xs sm:text-sm font-sans font-medium text-white truncate">
+                            {pair.question}
+                          </span>
+                        </div>
+
+                        {pairedAnswer ? (
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <span className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 font-mono font-bold">
+                              <Check className="w-3 h-3" />
+                              <span>[{matchedChoiceLetter}]</span>
+                            </span>
+                            <button
+                              type="button"
+                              onClick={(e) => handleClearPair(e, pair.id)}
+                              className="p-0.5 rounded text-slate-400 hover:text-rose-400 text-[10px] hover:underline"
+                              title="Remove connection"
+                            >
+                              Clear
+                            </button>
+                          </div>
+                        ) : isSelected ? (
+                          <span className="text-[10px] font-cinzel text-amber-300 uppercase tracking-wider animate-pulse shrink-0">
+                            Pick →
+                          </span>
+                        ) : null}
+                      </div>
+
+                      {/* Right Card: Matching Choice (Exact Same Row Height) */}
+                      {ansText !== undefined ? (
                         <div
-                          key={ansIdx}
                           onClick={() => handleAnswerClick(ansText)}
-                          className={`w-full p-4 rounded-xl border text-left transition-all flex items-center justify-between cursor-pointer ${
+                          className={`w-full h-full min-h-[44px] px-3 py-2 rounded-xl border text-left transition-all flex items-center justify-between gap-2 cursor-pointer ${
                             matchedSubQId
                               ? "bg-[#0f1b1a] border-emerald-500/50 text-emerald-200"
                               : isAvailableForSelected
-                              ? "bg-[#141b2e] border-2 border-[#ffd700]/70 hover:bg-[#1e2742] hover:border-[#ffd700] text-white shadow-[0_0_15px_rgba(255,215,0,0.2)] animate-pulse"
+                              ? "bg-[#141b2e] border-2 border-[#ffd700]/70 hover:bg-[#1e2742] hover:border-[#ffd700] text-white shadow-[0_0_12px_rgba(255,215,0,0.2)] animate-pulse"
                               : "bg-[#0c0f18] border-[#c5a059]/30 text-slate-300 hover:border-[#c5a059]/60"
                           }`}
                         >
-                          <div className="flex items-center gap-2.5">
-                            <span className="w-6 h-6 rounded-md bg-[#131722] border border-[#c5a059]/30 font-mono text-xs flex items-center justify-center text-slate-400">
-                              {String.fromCharCode(65 + ansIdx)}
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="w-6 h-6 rounded-md bg-[#131722] border border-[#c5a059]/30 font-mono text-[11px] flex items-center justify-center text-slate-400 shrink-0">
+                              {String.fromCharCode(65 + idx)}
                             </span>
-                            <span className="text-sm font-sans">{ansText}</span>
+                            <span className="text-xs sm:text-sm font-sans truncate">{ansText}</span>
                           </div>
 
                           {matchedIndex !== -1 && (
-                            <span className="text-xs px-2.5 py-1 rounded bg-emerald-500/20 text-emerald-300 font-mono border border-emerald-500/30">
-                              Matches #{matchedIndex + 1}
+                            <span className="text-[10px] px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-mono border border-emerald-500/30 shrink-0">
+                              #{matchedIndex + 1}
                             </span>
                           )}
                         </div>
-                      );
-                    })}
-                  </div>
-                </div>
+                      ) : (
+                        <div />
+                      )}
+                    </React.Fragment>
+                  );
+                })}
               </div>
             </div>
           )}
         </div>
-
       </main>
 
       {/* 2-SECOND QUESTION ACTION TOAST (Left Top Corner under timer) */}
@@ -1959,22 +2133,42 @@ export default function ExamPage() {
         </div>
       )}
 
-      {/* PERSISTENT STICKY BOTTOM ACTION DOCK */}
-      <footer className="sticky bottom-0 z-40 bg-[#080a10]/95 backdrop-blur-xl border-t border-[#c5a059]/40 py-3 px-4 sm:px-8 shadow-[0_-10px_35px_rgba(0,0,0,0.85)]">
-        <div className="max-w-4xl mx-auto flex items-center justify-end">
+      {/* PERSISTENT UNIQUE SUBMIT ACTION DOCK */}
+      <footer className="shrink-0 z-40 bg-[#080a10]/95 backdrop-blur-xl border-t border-[#c5a059]/40 py-2.5 px-4 sm:px-6 shadow-[0_-10px_30px_rgba(0,0,0,0.85)]">
+        <div className="max-w-5xl mx-auto flex items-center justify-between gap-4">
+          <div className="flex items-center gap-2.5 text-xs font-mono text-slate-400">
+            <span className="px-2.5 py-1 rounded-lg bg-[#131722] border border-[#c5a059]/30 text-[#ffd700] font-bold">
+              Q {currentQuestionIndex + 1} / {roundQuestions.length}
+            </span>
+            <span className="hidden sm:inline text-slate-400 font-sans">
+              {currentRound.title}
+            </span>
+          </div>
+
           <button
             type="button"
+            disabled={isSubmittingExam}
             onClick={() => handleSaveAnswer(false)}
-            className="py-3 px-6 sm:px-9 rounded-xl font-cinzel font-black text-xs sm:text-sm tracking-wider uppercase bg-gradient-to-r from-[#ffd700] via-[#e7ca7a] to-[#c5a059] text-black hover:opacity-95 hover:scale-[1.02] active:scale-95 transition-all shadow-[0_0_25px_rgba(255,215,0,0.35)] flex items-center gap-2 cursor-pointer"
+            className="py-2.5 px-6 sm:px-8 rounded-xl font-cinzel font-black text-xs sm:text-sm tracking-wider uppercase bg-gradient-to-r from-emerald-400 via-[#ffd700] to-[#c5a059] text-black hover:opacity-95 hover:scale-[1.02] active:scale-95 transition-all shadow-[0_0_25px_rgba(255,215,0,0.4)] border border-[#ffd700] flex items-center gap-2 cursor-pointer disabled:opacity-60 disabled:cursor-wait"
           >
-            <span>
-              {currentQuestionIndex + 1 === roundQuestions.length
-                ? activeRoundIndex + 1 === enabledRoundsWithQuestions.length
-                  ? "Save & Submit Exam"
-                  : "Save & Complete Round"
-                : "Save & Next Question"}
-            </span>
-            <ChevronRight className="w-4 h-4" />
+            {isSubmittingExam ? (
+              <>
+                <Loader2 className="w-4 h-4 text-black animate-spin shrink-0" />
+                <span>Submitting Exam...</span>
+              </>
+            ) : (
+              <>
+                <CheckCircle2 className="w-4 h-4 text-black shrink-0" />
+                <span>
+                  {currentQuestionIndex + 1 === roundQuestions.length
+                    ? activeRoundIndex + 1 === enabledRoundsWithQuestions.length
+                      ? "Submit Final Exam"
+                      : "Submit & Complete Round"
+                    : "Submit Answer"}
+                </span>
+                <ChevronRight className="w-4 h-4 shrink-0" />
+              </>
+            )}
           </button>
         </div>
       </footer>

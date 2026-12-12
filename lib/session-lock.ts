@@ -1,6 +1,6 @@
 import { TeamSession } from "@/types";
 import { db } from "./firebase";
-import { doc, getDoc, setDoc } from "firebase/firestore";
+import { doc, getDoc, setDoc, collection, getDocs } from "firebase/firestore";
 
 interface SessionStore {
   sessions: Map<string, TeamSession>; // teamId -> TeamSession
@@ -326,10 +326,17 @@ export function clearSession(teamId?: string): void {
 }
 
 export function recordHeartbeat(teamId: string, token: string): boolean {
+  const now = Date.now();
   const existing = sessionStore.sessions.get(teamId);
   if (existing && existing.token === token && existing.isActive) {
-    existing.lastHeartbeat = Date.now();
+    existing.lastHeartbeat = now;
+    if (db) {
+      setDoc(doc(db, "sessions", teamId), { lastHeartbeat: now }, { merge: true }).catch(() => {});
+    }
     return true;
+  }
+  if (db) {
+    setDoc(doc(db, "sessions", teamId), { lastHeartbeat: now }, { merge: true }).catch(() => {});
   }
   return false;
 }
@@ -356,4 +363,25 @@ export function getAllActiveSessions(): TeamSession[] {
     }
   }
   return list;
+}
+
+export async function getAllActiveSessionsAsync(): Promise<TeamSession[]> {
+  const now = Date.now();
+  if (db) {
+    try {
+      const snap = await getDocs(collection(db, "sessions"));
+      const list: TeamSession[] = [];
+      snap.forEach((d) => {
+        const s = d.data() as TeamSession;
+        if (s && s.isActive && now - (s.lastHeartbeat || 0) <= HEARTBEAT_TIMEOUT_MS) {
+          sessionStore.sessions.set(s.teamId, s);
+          list.push(s);
+        }
+      });
+      return list;
+    } catch (e) {
+      console.error("getAllActiveSessionsAsync Firestore error:", e);
+    }
+  }
+  return getAllActiveSessions();
 }

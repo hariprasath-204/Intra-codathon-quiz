@@ -1,5 +1,5 @@
 ================================================================================
-           NATIONAL LEVEL DEBUGGING 2K26 - PARTICIPANT CONTEST RULES
+           ONE DAY INTRACODATHON 2k26 - PARTICIPANT CONTEST RULES
 ================================================================================
 
 1. PROGRAMMING LANGUAGES & COMPILER

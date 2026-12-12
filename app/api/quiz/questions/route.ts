@@ -151,6 +151,13 @@ const INITIAL_DB_ROUNDS: QuizRound[] = [
   },
 ];
 
+export const dynamic = "force-dynamic";
+export const revalidate = 0;
+
+let cachedQuizData: { rounds: QuizRound[]; questions: QuizQuestion[] } | null = null;
+let cachedQuizTimestamp = 0;
+const QUIZ_CACHE_TTL_MS = 15000;
+
 export async function GET() {
   try {
     if (!db) {
@@ -162,15 +169,30 @@ export async function GET() {
       });
     }
 
+    const now = Date.now();
+    if (cachedQuizData && now - cachedQuizTimestamp < QUIZ_CACHE_TTL_MS) {
+      return NextResponse.json({
+        success: true,
+        rounds: cachedQuizData.rounds,
+        questions: cachedQuizData.questions,
+        source: "firestore_cached",
+      });
+    }
+
     const docRef = doc(db, "quiz_data", "main");
     const snap = await getDoc(docRef);
 
     if (snap.exists()) {
       const data = snap.data();
-      return NextResponse.json({
-        success: true,
+      cachedQuizData = {
         rounds: data.rounds || INITIAL_DB_ROUNDS,
         questions: data.questions || [],
+      };
+      cachedQuizTimestamp = now;
+      return NextResponse.json({
+        success: true,
+        rounds: cachedQuizData.rounds,
+        questions: cachedQuizData.questions,
         source: "firestore",
       });
     }
@@ -217,6 +239,9 @@ export async function POST(req: Request) {
       },
       { merge: true }
     );
+
+    cachedQuizData = null;
+    cachedQuizTimestamp = 0;
 
     return NextResponse.json({
       success: true,

@@ -9,7 +9,7 @@
  */
 
 let serverClockOffsetMs = 0;
-const STORAGE_KEY = "debugging_clock_offset_ms";
+const STORAGE_KEY = "quiz_clock_offset_ms";
 
 // Attempt to restore cached offset on initial module load
 if (typeof window !== "undefined") {

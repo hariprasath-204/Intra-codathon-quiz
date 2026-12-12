@@ -25,9 +25,9 @@ export function SiteMaintenanceGuard({ children }: MaintenanceGuardProps) {
 
   const [isMaintenance, setIsMaintenance] = useState<boolean>(false);
   const [maintenanceMessage, setMaintenanceMessage] = useState<string>(
-    "The NATIONAL LEVEL DEBUGGING 2k26 Portal is undergoing scheduled server updates. Please stand by."
+    "The ONE DAY INTRACODATHON 2k26 Portal is undergoing scheduled server updates. Please stand by."
   );
-  const [eventName, setEventName] = useState<string>("NATIONAL LEVEL DEBUGGING 2k26");
+  const [eventName, setEventName] = useState<string>("ONE DAY INTRACODATHON 2k26");
   const [institution, setInstitution] = useState<string>(
     "Ayya Nadar Janaki Ammal College (Autonomous), Sivakasi"
   );

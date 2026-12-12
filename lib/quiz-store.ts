@@ -61,40 +61,21 @@ export const DEFAULT_ROUNDS: QuizRound[] = [
   },
 ];
 
-// Helper: Read raw cached store from localStorage
+// In-memory runtime store (no localStorage persistence to prevent corruption or tampering)
+let memoryStore: QuizStoreData = {
+  rounds: DEFAULT_ROUNDS,
+  questions: [],
+  results: [],
+  lastUpdated: new Date().toISOString(),
+};
+
 function getLocalStore(): QuizStoreData {
-  if (typeof window === "undefined") {
-    return { rounds: DEFAULT_ROUNDS, questions: [], results: [] };
-  }
-
-  const raw = localStorage.getItem(quizConfig.storageKey);
-  if (!raw) {
-    const initial: QuizStoreData = {
-      rounds: DEFAULT_ROUNDS,
-      questions: [],
-      results: [],
-      lastUpdated: new Date().toISOString(),
-    };
+  if (typeof window !== "undefined") {
     try {
-      localStorage.setItem(quizConfig.storageKey, JSON.stringify(initial));
-    } catch (e) {
-      console.warn("localStorage quota exceeded or disabled", e);
-    }
-    return initial;
+      localStorage.removeItem(quizConfig.storageKey);
+    } catch (_) {}
   }
-
-  try {
-    const parsed = JSON.parse(raw);
-    return {
-      rounds: parsed.rounds && parsed.rounds.length > 0 ? parsed.rounds : DEFAULT_ROUNDS,
-      questions: parsed.questions || [],
-      results: parsed.results || [],
-      lastUpdated: parsed.lastUpdated,
-    };
-  } catch (err) {
-    console.error("Failed to parse quiz local storage data:", err);
-    return { rounds: DEFAULT_ROUNDS, questions: [], results: [] };
-  }
+  return memoryStore;
 }
 
 // Fetch questions and rounds directly from Firebase Database via API
@@ -111,11 +92,7 @@ export async function fetchQuizDataFromDB(): Promise<QuizStoreData> {
           questions: data.questions || [],
           lastUpdated: new Date().toISOString(),
         };
-        if (typeof window !== "undefined") {
-          try {
-            localStorage.setItem(quizConfig.storageKey, JSON.stringify(updated));
-          } catch (_) {}
-        }
+        memoryStore = updated;
         return updated;
       }
     }
@@ -136,9 +113,7 @@ export async function fetchQuizDataFromDB(): Promise<QuizStoreData> {
           questions: remote.questions || [],
           lastUpdated: new Date().toISOString(),
         };
-        try {
-          localStorage.setItem(quizConfig.storageKey, JSON.stringify(updated));
-        } catch (_) {}
+        memoryStore = updated;
         return updated;
       }
     } catch (_) {}
@@ -159,7 +134,7 @@ export function loadQuizData(): QuizStoreData {
   return local;
 }
 
-// Save quiz questions and rounds directly to Database and localStorage
+// Save quiz questions and rounds directly to Database
 export async function saveQuizData(data: Partial<QuizStoreData>): Promise<void> {
   const current = getLocalStore();
   const updated: QuizStoreData = {
@@ -168,13 +143,7 @@ export async function saveQuizData(data: Partial<QuizStoreData>): Promise<void> 
     lastUpdated: new Date().toISOString(),
   };
 
-  if (typeof window !== "undefined") {
-    try {
-      localStorage.setItem(quizConfig.storageKey, JSON.stringify(updated));
-    } catch (err) {
-      console.warn("Failed to write to localStorage:", err);
-    }
-  }
+  memoryStore = updated;
 
   // Persist directly to DB via API
   try {
@@ -242,11 +211,6 @@ export async function fetchResultsFromDB(): Promise<QuizResult[]> {
       if (data.success && Array.isArray(data.results)) {
         const store = getLocalStore();
         store.results = data.results;
-        if (typeof window !== "undefined") {
-          try {
-            localStorage.setItem(quizConfig.storageKey, JSON.stringify(store));
-          } catch (_) {}
-        }
         return data.results;
       }
     }
@@ -308,12 +272,9 @@ export function subscribeRealtimeResults(
           return new Date(a.submittedAt).getTime() - new Date(b.submittedAt).getTime();
         });
 
-        // Cache locally for offline resilience
+        // Cache in memory for active session
         const store = getLocalStore();
         store.results = results;
-        try {
-          localStorage.setItem(quizConfig.storageKey, JSON.stringify(store));
-        } catch (_) {}
 
         callback(results);
       },
@@ -339,30 +300,24 @@ export async function addResult(result: QuizResult): Promise<void> {
     store.results.push(result);
   }
 
-  if (typeof window !== "undefined") {
-    try {
-      localStorage.setItem(quizConfig.storageKey, JSON.stringify(store));
-    } catch (e) {
-      console.warn("Failed to save result to localStorage:", e);
-    }
-  }
-
-  // 1. Post to /api/quiz/results for backend Firestore persistence
-  try {
-    fetch("/api/quiz/results", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ result }),
-    }).catch((e) => console.warn("API addResult error:", e));
-  } catch (_) {}
-
-  // 2. Direct client-side persist to Firebase Firestore
+  // Persist directly to Firestore when available, otherwise fallback to API route
   if (db) {
     try {
       await setDoc(doc(db, "quiz_results", result.id), result, { merge: true });
+      return;
     } catch (err) {
       console.warn("Failed to persist result to Firestore:", err);
     }
+  }
+
+  try {
+    await fetch("/api/quiz/results", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ result }),
+    });
+  } catch (e) {
+    console.warn("API addResult error:", e);
   }
 }
 
@@ -407,11 +362,6 @@ export async function checkUserSubmittedAsync(userId: string): Promise<boolean> 
 export async function clearResults(): Promise<void> {
   const store = getLocalStore();
   store.results = [];
-  if (typeof window !== "undefined") {
-    try {
-      localStorage.setItem(quizConfig.storageKey, JSON.stringify(store));
-    } catch (e) {}
-  }
 
   try {
     await fetch("/api/quiz/results", { method: "DELETE" }).catch(() => {});
@@ -484,7 +434,7 @@ export async function uploadImageToCloudinary(file: File): Promise<string> {
   const resizedBlob = await resizeImageToMax480(file);
 
   const cloudName = process.env.NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME || "sylv4ldg";
-  const uploadPreset = process.env.NEXT_PUBLIC_CLOUDINARY_UPLOAD_PRESET || "debugging_uploads";
+  const uploadPreset = process.env.NEXT_PUBLIC_CLOUDINARY_UPLOAD_PRESET || "quiz_uploads";
 
   const formData = new FormData();
   formData.append("file", resizedBlob, file.name);

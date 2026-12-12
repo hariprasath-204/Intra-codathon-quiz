@@ -15,7 +15,7 @@ import { GeneralSettings, RuleSectionItem } from "@/types";
 import { DEFAULT_RULE_SECTIONS } from "@/lib/db-store";
 
 const defaultGeneralSettings: GeneralSettings = {
-  eventName: "NATIONAL LEVEL QUIZ 2k26",
+  eventName: "ONE DAY INTRACODATHON 2k26",
   institutionName: "Ayya Nadar Janaki Ammal College (Autonomous)",
   departmentName: "Department of Computer Applications (MCA)",
   location: "Sivakasi - 626124, Tamil Nadu, India",

@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { siteConfig, quizConfig } from "@/config/site";
+import { QUIZ_RULE_SECTIONS } from "@/config/quiz-rules";
 import {
   Users,
   Layers,
@@ -50,12 +51,12 @@ export default function InstructionsPage() {
   const [rulesBadge, setRulesBadge] = useState("✦ CODE OF CONDUCT & PROTOCOLS ✦");
   const [rulesTitle, setRulesTitle] = useState("Rules & Protocols");
   const [eventName, setEventName] = useState(quizConfig.eventName);
-  const [ruleSections, setRuleSections] = useState<RuleSection[]>([]);
-  const [isLoadingRules, setIsLoadingRules] = useState<boolean>(true);
+  const [ruleSections, setRuleSections] = useState<RuleSection[]>(QUIZ_RULE_SECTIONS);
+  const [isLoadingRules, setIsLoadingRules] = useState<boolean>(false);
 
   useEffect(() => {
-    const teamId = sessionStorage.getItem("debugging_team_id") || localStorage.getItem("debugging_team_id");
-    const token = sessionStorage.getItem("debugging_session_token") || localStorage.getItem("debugging_session_token");
+    const teamId = sessionStorage.getItem("quiz_team_id");
+    const token = sessionStorage.getItem("quiz_session_token");
 
     if (!teamId || !token) {
       router.push("/login");
@@ -95,29 +96,59 @@ export default function InstructionsPage() {
             setRulesTitle(cleanTitle || "Rules & Protocols");
           }
           if (g.eventName) {
-            setEventName(g.eventName);
+            const normalizedName = String(g.eventName)
+              .replace(/\bNL\s*-\s*/gi, "ONE DAY INTRACODATHON ")
+              .replace(/\bNL\s+/gi, "ONE DAY INTRACODATHON ")
+              .replace(/\bNATIONAL\s+LEVEL\s+(?:DEBUGGING|CODATHON|CODATHAN|QUIZ)\b/gi, "ONE DAY INTRACODATHON");
+            setEventName(normalizedName);
           }
         }
       })
       .catch(() => { });
 
-    // 3. Fetch contest rules directly from Firebase Firestore rules collection
-    fetch("/api/exam/rules")
+    // 3. Filter local QUIZ_RULE_SECTIONS by active rounds (instant render, no slow DB rule fetch)
+    fetch("/api/quiz/questions")
       .then((r) => r.json())
-      .then((data) => {
-        if (data.success && Array.isArray(data.rules) && data.rules.length > 0) {
-          const sanitizedRules = data.rules.map((r: RuleSection) => ({
+      .then((quizData) => {
+        const allRounds: Array<{ id: string; roundNumber: number; type: string; title: string; enabled: boolean }> =
+          Array.isArray(quizData?.rounds) ? quizData.rounds : [];
+        const disabledRounds = allRounds.filter((rd) => rd.enabled === false);
+        const activeCount = allRounds.length > 0 ? allRounds.length - disabledRounds.length : 0;
+
+        if (disabledRounds.length === 0) return;
+
+        const mentionsDisabledRound = (text: string): boolean => {
+          const lower = text.toLowerCase();
+          return disabledRounds.some((rd) => {
+            if (new RegExp(`\\bround\\s*${rd.roundNumber}\\b`, "i").test(text)) return true;
+            if (rd.title && lower.includes(rd.title.toLowerCase())) return true;
+            const shortTitle = rd.title?.split(":")[1]?.trim().toLowerCase();
+            if (shortTitle && lower.includes(shortTitle)) return true;
+            if (rd.type === "mcq" && /\bmcq\b/i.test(text)) return true;
+            if (rd.type === "letter-hunt" && /letter[\s-]*hunt/i.test(text)) return true;
+            if (rd.type === "picture-link" && /picture[\s-]*link/i.test(text)) return true;
+            if (rd.type === "match-order" && /match[\s-]*(?:the[\s-]*)?order/i.test(text)) return true;
+            return false;
+          });
+        };
+
+        const filtered = QUIZ_RULE_SECTIONS
+          .filter((r) => !mentionsDisabledRound(r.title))
+          .map((r) => ({
             ...r,
-            title: r.title.replace(/competition/gi, "").replace(/championship/gi, "").trim(),
-            points: r.points.map((p: string) =>
-              p.replace(/championship/gi, "event").replace(/competition/gi, "event")
-            ),
-          }));
-          setRuleSections(sanitizedRules);
-        }
+            points: r.points
+              .filter((p) => !mentionsDisabledRound(p))
+              .map((p) =>
+                p.replace(
+                  new RegExp(`\\b${allRounds.length}\\s+rounds\\b`, "gi"),
+                  `${activeCount} ${activeCount === 1 ? "round" : "rounds"}`
+                )
+              ),
+          }))
+          .filter((r) => r.points.length > 0);
+        setRuleSections(filtered);
       })
-      .catch((err) => console.error("Failed to load rules from Firebase:", err))
-      .finally(() => setIsLoadingRules(false));
+      .catch(() => {});
   }, [router]);
 
   const handleProceed = async () => {
@@ -225,7 +256,7 @@ export default function InstructionsPage() {
             )}
           </div>
           <span className="text-xs sm:text-sm text-slate-200 leading-relaxed font-sans">
-            Both team members agree to follow all rules of <strong className="text-[#ffd700]">NATIONAL LEVEL CODATHAN 2k26</strong>.
+            Both team members agree to follow all rules of <strong className="text-[#ffd700]">{eventName || "ONE DAY INTRACODATHON 2k26"}</strong>.
           </span>
         </label>
 

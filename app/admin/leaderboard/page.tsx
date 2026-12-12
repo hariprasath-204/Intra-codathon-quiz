@@ -181,17 +181,29 @@ export default function AdminLeaderboardPage() {
     }
 
     const roundLabels = activeRounds.map((rd) => `Round ${rd.roundNumber}`);
-    const pdfRows = results.map((r) => {
-      const roundScores = activeRounds.map((rd) => r.perRoundScores?.[rd.id] ?? 0);
-      const activeTotal = r.perRoundScores
-        ? Math.round(roundScores.reduce((sum, sc) => sum + sc, 0) * 100) / 100
-        : r.totalScore;
-      return {
-        teamId: r.userId,
+    const pdfRows = [...results]
+      .map((r) => {
+        const roundScores = activeRounds.map((rd) => r.perRoundScores?.[rd.id] ?? 0);
+        const activeTotal = r.perRoundScores
+          ? Math.round(roundScores.reduce((sum, sc) => sum + sc, 0) * 100) / 100
+          : r.totalScore;
+        return {
+          teamId: r.userId,
+          roundScores,
+          activeTotal,
+          durationSeconds: r.durationSeconds ?? 999999,
+          finalScore10: computeFinalPoint10(activeTotal),
+        };
+      })
+      .sort((a, b) => {
+        if (b.activeTotal !== a.activeTotal) return b.activeTotal - a.activeTotal;
+        return a.durationSeconds - b.durationSeconds;
+      })
+      .map(({ teamId, roundScores, finalScore10 }) => ({
+        teamId,
         roundScores,
-        finalScore10: computeFinalPoint10(activeTotal),
-      };
-    });
+        finalScore10,
+      }));
 
     const blob = buildLeaderboardPdfBlob(quizConfig.eventName, roundLabels, pdfRows);
     const url = URL.createObjectURL(blob);

@@ -10,10 +10,12 @@ import {
   RefreshCw,
   Search,
   FileSpreadsheet,
+  FileText,
   Award,
   Clock,
 } from "lucide-react";
 import { quizConfig } from "@/config/quiz-config";
+import { buildLeaderboardPdfBlob } from "@/lib/leaderboard-pdf";
 import {
   getResults,
   clearResults,
@@ -172,6 +174,35 @@ export default function AdminLeaderboardPage() {
     showToast("success", "Leaderboard CSV exported successfully.");
   };
 
+  const handleDownloadPDF = () => {
+    if (results.length === 0) {
+      showToast("error", "No candidate results to download.");
+      return;
+    }
+
+    const roundLabels = activeRounds.map((rd) => `Round ${rd.roundNumber}`);
+    const pdfRows = results.map((r) => {
+      const roundScores = activeRounds.map((rd) => r.perRoundScores?.[rd.id] ?? 0);
+      const activeTotal = r.perRoundScores
+        ? Math.round(roundScores.reduce((sum, sc) => sum + sc, 0) * 100) / 100
+        : r.totalScore;
+      return {
+        teamId: r.userId,
+        roundScores,
+        finalScore10: computeFinalPoint10(activeTotal),
+      };
+    });
+
+    const blob = buildLeaderboardPdfBlob(quizConfig.eventName, roundLabels, pdfRows);
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `intracodathon_2k26_leaderboard_${Date.now()}.pdf`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast("success", "Leaderboard PDF downloaded successfully.");
+  };
+
   const handleClearResults = async () => {
     await clearResults();
     setResults([]);
@@ -239,6 +270,15 @@ export default function AdminLeaderboardPage() {
             title="Refresh Leaderboard"
           >
             <RefreshCw className={`w-4 h-4 ${isLoading ? "animate-spin" : ""}`} />
+          </button>
+
+          <button
+            onClick={handleDownloadPDF}
+            disabled={results.length === 0}
+            className="py-2.5 px-4 rounded-xl font-cinzel font-bold text-xs uppercase tracking-wider bg-amber-950/80 border border-[#ffd700]/60 text-[#ffd700] hover:bg-amber-900/60 transition-all flex items-center gap-2 cursor-pointer disabled:opacity-50"
+          >
+            <FileText className="w-4 h-4 text-[#ffd700]" />
+            <span>Download PDF</span>
           </button>
 
           <button

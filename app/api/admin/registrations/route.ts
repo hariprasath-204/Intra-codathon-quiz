@@ -87,9 +87,9 @@ export async function POST(req: Request) {
         customTeamId,
       } = body;
 
-      if (!teamName?.trim() || !collegeName?.trim() || !department?.trim()) {
+      if (!collegeName?.trim() || !department?.trim()) {
         return NextResponse.json(
-          { success: false, error: "Team Name, College / Institution Name, and Department are required." },
+          { success: false, error: "College / Institution Name and Department are required." },
           { status: 400 }
         );
       }
@@ -153,9 +153,14 @@ export async function POST(req: Request) {
 
       const leader = sanitizedMembers[0];
 
+      const resolvedTeamName =
+        teamName?.trim() ||
+        sanitizedMembers.map((m) => m.name).filter(Boolean).join(" & ") ||
+        assignedTeamId;
+
       const newTeam: Team = {
         id: assignedTeamId,
-        teamName: teamName.trim(),
+        teamName: resolvedTeamName,
         collegeName: collegeName.trim(),
         department: department.trim(),
         leaderEmail: leader.email,
@@ -205,7 +210,7 @@ export async function POST(req: Request) {
 
       for (let tIdx = 0; tIdx < teams.length; tIdx++) {
         const item = teams[tIdx];
-        if (!item.teamName?.trim() || !item.collegeName?.trim()) {
+        if (!item.collegeName?.trim()) {
           continue; // Skip invalid or blank rows
         }
 
@@ -237,9 +242,14 @@ export async function POST(req: Request) {
           registerNumber: "",
         };
 
+        const resolvedBulkTeamName =
+          item.teamName?.trim() ||
+          sanitizedMembers.map((m) => m.name).filter(Boolean).join(" & ") ||
+          autoId;
+
         const newTeam: Team = {
           id: autoId,
-          teamName: item.teamName.trim(),
+          teamName: resolvedBulkTeamName,
           collegeName: item.collegeName.trim(),
           department: (item.department || "Department of Computer Applications (UG and PG)").trim(),
           leaderEmail: leader.email,
